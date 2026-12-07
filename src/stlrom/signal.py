@@ -1,3 +1,18 @@
+"""Plotting helpers for Signals and robustness maps (need matplotlib)."""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, Dict, Optional
+
+if TYPE_CHECKING:
+    import matplotlib.axes
+    from ._stlrom import Signal
+
+__all__ = ["plot", "plot_rob_map", "plot_rob_map_widget", "RobustnessMap"]
+
+#: {depth: {subformula: {"z": Signal, "z_low": Signal, "z_up": Signal}}}
+RobustnessMap = Dict[int, Dict[str, Dict[str, "Signal"]]]
+
+
 def samples_to_points(samples, end_time, with_samples=False):
     import numpy as np
     times = []
@@ -31,8 +46,23 @@ def samples_to_points(samples, end_time, with_samples=False):
     return times, values, samples_times, samples_values
 
 
+def plot(self: Signal, label: Optional[str] = None, ax: Optional[matplotlib.axes.Axes] = None,
+         title: str = 'Signal Plot', **kwargs: Any) -> matplotlib.axes.Axes:
+    """Plot the signal (available as ``Signal.plot``).
 
-def plot(self, label=None, ax=None, **kwargs):
+    Args:
+        label: legend label; defaults to "Signal <n>".
+        ax: axes to draw on; a new figure is created if None.
+        title: axes title.
+        **kwargs: ``draw_samples`` (bool, mark the samples, default False),
+            ``plot_sat`` (bool, also plot the Boolean satisfaction on a second axis, default False),
+            ``legend`` (bool, default True), ``draw_canvas`` (bool, default True),
+            ``plot_rob`` (bool, draw the signal itself, default True);
+            anything else is passed to ``matplotlib.axes.Axes.plot``.
+
+    Returns:
+        The axes drawn on.
+    """
     import matplotlib.pyplot as plt
 
     draw_canvas = kwargs.pop('draw_canvas', True)
@@ -62,8 +92,26 @@ def plot(self, label=None, ax=None, **kwargs):
         return ax
 
     times, values, samples_times, samples_values = samples_to_points(samples_list, self.end_time, draw_samples)
+
+    if plot_rob:    
+        if draw_samples:
+            l_line, = ax.plot(samples_times, samples_values, **kwargs)    
+            c = l_line.get_color()
+            ax.plot(times, values, linestyle='--', color=c)    
+            
+            ax.plot(
+                [s.time for s in samples_list],
+                [s.value for s in samples_list],
+                linestyle='None',
+                marker='o',
+                color=c
+            )
+        else:
+            l_line, = ax.plot(times, values, **kwargs)    
+            
+        l_line.set_label(label)
     
-    if plot_rob:        
+    if plot_rob:
         if draw_samples:
             l_line, = ax.plot(samples_times, samples_values, **kwargs)    
             c = l_line.get_color()
@@ -115,7 +163,24 @@ def plot(self, label=None, ax=None, **kwargs):
     return ax
 
 
-def plot_rob_map(rob_map, max_depth=None, to_plot="robustness", ax=None, same_figure=False, title='Robustness Map'):
+def plot_rob_map(rob_map: RobustnessMap, max_depth: Optional[int] = None, to_plot: str = "robustness",
+                 ax: Optional[matplotlib.axes.Axes] = None, same_figure: bool = False, title: str = 'Robustness Map') -> matplotlib.axes.Axes:
+    """Plot the subformula signals of a robustness map.
+
+    Args:
+        rob_map: result of ``get_robustness_map`` or ``get_online_robustness_map``.
+        max_depth: only plot subformulas up to this depth (root is 0).
+        to_plot: "robustness", "lower" or "upper".
+        ax: axes for the root formula; a new figure is created if None.
+        same_figure: draw every subformula on the same axes instead of one figure each.
+        title: axes title.
+
+    Returns:
+        The last axes drawn on.
+
+    Raises:
+        ValueError: if ``to_plot`` is not one of the three names.
+    """
     keys = sorted(rob_map)
     if max_depth is not None:
         max_depth = min(max_depth, keys[-1])
@@ -151,7 +216,11 @@ def plot_rob_map(rob_map, max_depth=None, to_plot="robustness", ax=None, same_fi
 
 
 
-def plot_rob_map_widget(rob_map, title='Robustness Map'):
+def plot_rob_map_widget(rob_map: RobustnessMap, title: str = 'Robustness Map') -> None:
+    """Interactive robustness-map plot for Jupyter: choose depths and robustness/lower/upper.
+
+    Needs ipywidgets (``pip install stlrom[dev]``).
+    """
     import ipywidgets as widgets
     import matplotlib.pyplot as plt
 

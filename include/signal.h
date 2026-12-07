@@ -106,6 +106,10 @@ public:
 	
 	static Semantics semantics;
 
+	// max time step inside nonlinear functions (mult), set by the monitor per request
+	// +inf means data points only (old behavior)
+	static double dt;
+
 	inline static void set_semantics(const std::string& sem) {
 		if (sem == "SPACE") {
 			semantics = Semantics::SPACE;
@@ -240,26 +244,26 @@ public:
 	// set lower and upper signal at a distance r from the crisp signal
     void inflate(double r);
 
+	// Value at time t.
+	// Outside the data it holds the end values, as resize does, and prints a warning.
 	inline double valueAt(double t) const {
-		if (!empty()) {
-			auto it = std::lower_bound(
-        		begin(), 
-        		end(), 
-        		t, 
-        		[](const Sample& s, double val) { 
-	    	        return s.time < val;     
-				}
-			);
-			if (it != begin()) {
-	        	auto last_valid = std::prev(it); 	    	
-				return last_valid->valueAt(t);  
-			} else  {
-				return it->valueAt(t);
-			}	               					    
-		} else {
+		if (empty()) {
 			std::cout << "EMPTY Signal, returning 0." << std::endl;
-		 	return 0.;
+			return 0.;
 		}
+		if (t < front().time - ZERO_POS) {
+			std::cout << "Warning: value_at(" << t << ") is before the signal, returning the first value." << std::endl;
+			return front().value;
+		}
+		if (t > endTime + ZERO_POS) {
+			std::cout << "Warning: value_at(" << t << ") is after the signal, returning the last value." << std::endl;
+			return back().valueAt(endTime);
+		}
+		auto it = std::upper_bound(begin(), end(), t,
+			[](double val, const Sample& s) { return val < s.time; });
+		if (it == begin())
+			return front().value;
+		return std::prev(it)->valueAt(t);
 	}
 
 	inline double derivativeAt(double t) const {
@@ -282,13 +286,16 @@ public:
 			std::cout << "EMPTY Signal, returning 0." << std::endl;
 		 	return 0.;
 		}
-	}		
-	
+	}
+
 	void simplify(); //remove sampling points where (y,dy) is continuous.
 	void resize(double, double); //restricts/extends the signal to [s,t) with interpolation where not defined
 	void resize(double, double, double); //restricts/extends the signal to [s,t) with default value v where not defined
 	void shift(double); //shifts the signal of delta_t time units
+	void reverse(); //reverses data points in a signal
     void addLastSample(); // add a sample at endTime. 
+    void refine(double step); // add points at multiples of step inside a signal (does nothing when step=+inf)
+    bool is_piecewise_constant() const; // true if every sample has zero derivative
 	void to_sat();
 
 	void read_from_file(const string& filename);

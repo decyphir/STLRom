@@ -9,14 +9,11 @@ namespace STLRom {
 
     void unary_transducer::init_horizon() {
         child->set_horizon(start_time, end_time);
-        child->init_horizon();
     }
 
     void binary_transducer::init_horizon() {
         childL->set_horizon(start_time, end_time);
         childR->set_horizon(start_time, end_time);
-        childL->init_horizon();
-        childR->init_horizon();
     }
 
     void timed_unary_transducer::init_horizon() {
@@ -28,7 +25,19 @@ namespace STLRom {
 
         // update start_time and end_time of child
         child->set_horizon(start_time+a,end_time+b);
-        child->init_horizon();
+
+    }
+
+    void past_timed_unary_transducer::init_horizon() {
+
+        // checks whether a and b are given by parameters, and assign corresponding values
+        double a,b;
+        if (!get_param(I->begin_str,a)) a = I->begin;
+        if (!get_param(I->end_str,b)) b = I->end;
+
+        // update start_time and end_time of child
+        // TODO: what happens when start_time-b is negative?
+        child->set_horizon(start_time-b, end_time-a);
 
     }
 
@@ -41,8 +50,78 @@ namespace STLRom {
         // update start_time and end_time of children
         childL->set_horizon(start_time, end_time+b);
         childR->set_horizon(start_time+a, end_time+b);
-        childL->init_horizon();
-        childR->init_horizon();
+        // childL->init_horizon();
+        // childR->init_horizon();
+    }
+
+    void past_timed_binary_transducer::init_horizon() {
+
+        double a,b;
+        if (!get_param(I->begin_str,a)) a = I->begin;
+        if (!get_param(I->end_str,b)) b = I->end;
+
+        // update start_time and end_time of children
+        childL->set_horizon(start_time-b, end_time);
+        childR->set_horizon(start_time-b, end_time-a);
+        // childL->init_horizon();
+        // childR->init_horizon();
+    }
+
+    /* valid interval: each node stores the times the data backs in valid_start/valid_end */
+    void transducer::init_valid_interval() {
+        valid_start = -std::numeric_limits<double>::infinity();
+        valid_end = std::numeric_limits<double>::infinity();
+    }
+
+    void unary_transducer::init_valid_interval() {
+        child->init_valid_interval();
+        valid_start = child->valid_start;
+        valid_end = child->valid_end;
+    }
+
+    void binary_transducer::init_valid_interval() {
+        childL->init_valid_interval();
+        childR->init_valid_interval();
+        valid_start = fmax(childL->valid_start, childR->valid_start);
+        valid_end = fmin(childL->valid_end, childR->valid_end);
+    }
+
+    void timed_unary_transducer::init_valid_interval() {
+        double a,b;
+        if (!get_param(I->begin_str,a)) a = I->begin;
+        if (!get_param(I->end_str,b)) b = I->end;
+        child->init_valid_interval();
+        valid_start = child->valid_start - a;
+        valid_end = child->valid_end - b;
+    }
+
+    void past_timed_unary_transducer::init_valid_interval() {
+        double a,b;
+        if (!get_param(I->begin_str,a)) a = I->begin;
+        if (!get_param(I->end_str,b)) b = I->end;
+        child->init_valid_interval();
+        valid_start = child->valid_start + b;
+        valid_end = child->valid_end + a;
+    }
+
+    void timed_binary_transducer::init_valid_interval() {
+        double a,b;
+        if (!get_param(I->begin_str,a)) a = I->begin;
+        if (!get_param(I->end_str,b)) b = I->end;
+        childL->init_valid_interval();
+        childR->init_valid_interval();
+        valid_start = fmax(childL->valid_start, childR->valid_start - a);
+        valid_end = fmin(childL->valid_end - b, childR->valid_end - b);
+    }
+
+    void past_timed_binary_transducer::init_valid_interval() {
+        double a,b;
+        if (!get_param(I->begin_str,a)) a = I->begin;
+        if (!get_param(I->end_str,b)) b = I->end;
+        childL->init_valid_interval();
+        childR->init_valid_interval();
+        valid_start = fmax(childL->valid_start + b, childR->valid_start + b);
+        valid_end = fmin(childL->valid_end, childR->valid_end + a);
     }
 
 
@@ -64,7 +143,6 @@ namespace STLRom {
         childR->reset();
     }
 
-
     // get end time complete for transducers
     double transducer::get_end_complete() {
         return z.endTime;
@@ -82,6 +160,7 @@ namespace STLRom {
     double not_transducer::compute_robustness() {
         //	cout << "Computing robustness of NOT"
         child->compute_robustness();
+
         z.compute_not(child->z);
         return z.front().value;
     }
@@ -95,6 +174,37 @@ namespace STLRom {
     void not_transducer::fill_online_robustness_map(robustness_map_t &rob_map, int depth) {
         child->fill_online_robustness_map(rob_map, depth+1);
 
+        rob_map[this->get_formula_string()] = robustness_info{depth, &z};
+    }
+
+    // SEMANTICS operators (sat, ltr, rtr, rho): the node passes its child's results
+    // through, the semantics acts in the atoms
+
+    void propagate_semantics(transducer *t, Semantics sem) {
+        if (t == nullptr || t->has_local_semantics)
+            return;
+        t->has_local_semantics = true;
+        t->local_semantics = sem;
+        propagate_semantics(t->get_child(), sem);
+        propagate_semantics(t->get_childL(), sem);
+        propagate_semantics(t->get_childR(), sem);
+    }
+
+    double semantics_transducer::compute_robustness() {
+        child->compute_robustness();
+        z = child->z;
+        if (z.empty())
+            return std::numeric_limits<double>::quiet_NaN();
+        return z.front().value;
+    }
+
+    void semantics_transducer::fill_robustness_map(robustness_map_t &rob_map, int depth) {
+        child->fill_robustness_map(rob_map, depth+1);
+        rob_map[this->get_formula_string()] = robustness_info{depth, &z};
+    }
+
+    void semantics_transducer::fill_online_robustness_map(robustness_map_t &rob_map, int depth) {
+        child->fill_online_robustness_map(rob_map, depth+1);
         rob_map[this->get_formula_string()] = robustness_info{depth, &z};
     }
 
@@ -116,7 +226,7 @@ namespace STLRom {
         z.lower_signal.push_back(Sample(start_time,-Signal::get_BigM(),0));
         z.upper_signal.push_back(Sample(start_time,Signal::get_BigM(),0));
         double et = min(z.endTime,end_time);
-        z.resize(start_time,max(start_time,et), 0.);
+        z.resize(start_time,max(start_time,et));
 
 #ifdef DEBUG__
         cout << "OUT:" << z << endl;
@@ -137,6 +247,80 @@ namespace STLRom {
         rob_map[this->get_formula_string()] = robustness_info{depth, &z};
     }
 
+    void once_transducer::fill_robustness_map(robustness_map_t &rob_map, int depth) {
+        child->fill_robustness_map(rob_map, depth+1);
+
+        rob_map[this->get_formula_string()] = robustness_info{depth, &z};
+    }
+
+    void once_transducer::fill_online_robustness_map(robustness_map_t &rob_map, int depth) {
+        child->fill_online_robustness_map(rob_map, depth+1);
+
+        rob_map[this->get_formula_string()] = robustness_info{depth, &z};
+    }
+
+    double once_transducer::compute_robustness() {
+
+        #ifdef DEBUG__
+        printf(">  once_transducer::compute_robustness:         IN." );
+        cout << "   I->a: " << I->begin << "   I->b: " << I->end << endl;
+        cout << "   start_time:" << start_time << " end_time:" << end_time << endl;
+        #endif
+
+        double a,b;
+        if (!get_param(I->begin_str,a)) a = I->begin;
+        if (!get_param(I->end_str,b)) b = I->end;
+
+        child->compute_robustness();
+
+        Signal child_z = child->z; // is this a copy?
+        // reversal uses begin+end: child z must span exactly its horizon
+        child_z.resize(child->start_time, child->end_time);
+        child_z.reverse();
+        child_z.shift(b+a);
+        z.compute_timed_eventually(child_z, a, b);
+        double et = min(z.endTime,end_time);
+        z.resize(start_time,max(start_time,et));
+        z.reverse();
+#ifdef DEBUG__
+        cout << "OUT:" << z << endl;
+        cout << "<  once_transducer::compute_robustness:         OUT." << endl;
+#endif
+        return z.front().value;
+    }
+
+    double hist_transducer::compute_robustness() {
+
+        double a,b;
+        if (!get_param(I->begin_str,a)) a = I->begin;
+        if (!get_param(I->end_str,b)) b = I->end;
+
+        #ifdef DEBUG__
+        printf(">  hist_transducer::compute_robustness:         IN." );
+        cout << "   I->a: " << a << "   I->b: " << b << endl;
+        cout << "   start_time:" << start_time << " end_time:" << end_time << endl;
+        #endif
+
+        
+
+        child->compute_robustness();
+
+        Signal child_z = child->z; // is this a copy?
+        // reversal uses begin+end: child z must span exactly its horizon
+        child_z.resize(child->start_time, child->end_time);
+        child_z.reverse();
+        child_z.shift(b+a);
+        z.compute_timed_globally(child_z, a, b);
+        double et =min(z.endTime,end_time);
+        z.resize(start_time,max(start_time,et));
+        z.reverse();
+#ifdef DEBUG__
+        cout << "OUT:" << z << endl;
+        cout << "<  hist_transducer::compute_robustness:         OUT." << endl;
+#endif
+        return z.front().value;
+    }
+
     double alw_transducer::compute_robustness() {
 #ifdef DEBUG__
         printf(">  alw_transducer::compute_robustness:        IN." );
@@ -149,12 +333,13 @@ namespace STLRom {
         if (!get_param(I->end_str,b)) b = I->end;
         
         child->compute_robustness();
+
         z.compute_timed_globally(child->z, a, b);
         // patch for deprecated robustness funcs that erase lower and upper signal (TODO?)
         z.lower_signal.push_back(Sample(start_time,-Signal::get_BigM(),0));
         z.upper_signal.push_back(Sample(start_time,Signal::get_BigM(),0));
         double et =min(z.endTime,end_time);
-        z.resize(start_time,max(start_time, et ),0.);
+        z.resize(start_time,max(start_time, et ));
 
 #ifdef DEBUG__
         cout << "OUT:" << z << endl;
@@ -170,6 +355,18 @@ namespace STLRom {
     }
 
     void alw_transducer::fill_online_robustness_map(robustness_map_t &rob_map, int depth) {
+        child->fill_online_robustness_map(rob_map, depth+1);
+
+        rob_map[this->get_formula_string()] = robustness_info{depth, &z};
+    }
+
+    void hist_transducer::fill_robustness_map(robustness_map_t &rob_map, int depth) {
+        child->fill_robustness_map(rob_map, depth+1);
+
+        rob_map[this->get_formula_string()] = robustness_info{depth, &z};
+    }
+
+    void hist_transducer::fill_online_robustness_map(robustness_map_t &rob_map, int depth) {
         child->fill_online_robustness_map(rob_map, depth+1);
 
         rob_map[this->get_formula_string()] = robustness_info{depth, &z};
@@ -296,7 +493,7 @@ namespace STLRom {
         // patch for deprecated robustness funcs that erase lower and upper signal (TODO?)
         z.lower_signal.push_back(Sample(start_time,-Signal::get_BigM(),0));
         z.upper_signal.push_back(Sample(start_time,Signal::get_BigM(),0));
-        z.resize(0.,z.endTime,0.);
+        z.resize(start_time, max(start_time, min(z.endTime, end_time)));
         return z.front().value;
     }
 
@@ -314,6 +511,76 @@ namespace STLRom {
 
 
         rob_map[this->get_formula_string()] = robustness_info{depth, &z};
+    }
+
+    double since_transducer::compute_robustness() {
+
+        // update robustness of children
+        childL->compute_robustness();
+        childR->compute_robustness();
+
+        compute_since(z, childL->z, childR->z);
+        return z.front().value;
+    }
+
+    void since_transducer::compute_since(Signal &out, const Signal &zL, const Signal &zR) {
+
+        double a,b;
+        if (!get_param(I->begin_str,a)) a = I->begin;
+        if (!get_param(I->end_str,b)) b = I->end;
+
+        Signal childL_z = zL;
+        Signal childR_z = zR;
+        childL_z.resize(childL->start_time, childL->end_time);
+        childR_z.resize(childR->start_time, childR->end_time);
+
+        // since(t) = until(T-t) on signals reversed about one common time T.
+        // Children have different horizons, so each reverse() about its own
+        // midpoint has to be realigned to T.
+        double T = childL_z.beginTime + childL_z.endTime;
+        double T_R = childR_z.beginTime + childR_z.endTime;
+
+        childL_z.reverse();
+        childR_z.reverse();
+        childR_z.shift(T - T_R);
+
+        out.compute_timed_until(childL_z, childR_z, a, b);
+
+        double T_z = out.beginTime + out.endTime;
+        out.reverse();
+        out.shift(T - T_z);
+        out.resize(start_time, end_time);
+    }
+
+
+    double past_transducer::compute_robustness() {
+        child-> compute_robustness();
+
+        double T = child->z.beginTime + child->z.endTime;
+        
+        auto iter = child->z.rbegin();
+        
+        double d;
+        
+        if (iter != child->z.rend())
+        {
+            if (fabs(child->z.endTime - iter->time) < ZERO_POS) {
+                z.appendSample(-child->z.endTime + T, (*iter).valueAt(child->z.endTime), -(*iter).derivative);	
+            }
+
+            for (; (iter+1) != child->z.rend(); iter++) {
+                double t = (*iter).time;
+                double v = (*iter).value;
+                d = (iter+1)->derivative;
+                z.appendSample(-t+T, v, -d);
+            }
+
+            if (iter != child->z.rend())
+                z.appendSample(-iter->time+T, iter->value, -iter->derivative);
+        }
+
+        // z.resize(start_time, end_time);
+        return z.front().value;
     }
 
     /* Utility functions */

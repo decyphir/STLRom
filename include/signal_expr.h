@@ -35,6 +35,18 @@ namespace STLRom
 
         void init_horizon(){};
 
+        void init_valid_interval(){
+            const Signal &data = trace_data_ptr->at(signal_map[variable]);
+            if (data.empty()) {
+                // no samples: backed at no time
+                valid_start = std::numeric_limits<double>::infinity();
+                valid_end = -std::numeric_limits<double>::infinity();
+                return;
+            }
+            valid_start = data.beginTime;
+            valid_end = data.endTime;
+        };
+
         virtual signal_transducer *clone() const
         {
 
@@ -81,6 +93,101 @@ namespace STLRom
         };
     };
 
+    
+    class formula_signal_transducer : public unary_transducer
+    {
+        public:
+            string formula;
+            bool isFunction;
+
+            explicit formula_signal_transducer(transducer *_child, string form, bool isFun) : transducer(), unary_transducer(_child), formula(form), isFunction(isFun)
+            {
+            }
+
+            virtual formula_signal_transducer *clone() const
+            {
+                transducer *child_clone = child->clone();
+                return new formula_signal_transducer(child_clone, formula, isFunction);
+            }
+
+            virtual ~formula_signal_transducer()
+            {
+            }
+
+            double compute_robustness();
+
+            void print() const
+            {
+                print(cout);
+            };
+
+            virtual void print(ostream &os) const
+            {
+                if (isFunction) {
+                    child->print(os);
+                } else {
+                    os << formula;
+                    os << "[t]";
+                }
+            };
+    };
+
+    class shifted_transducer: public timed_unary_transducer {
+
+        public:
+            string _name;
+            string _shift; // as written: "c" or "-c", c a number or a parameter
+
+            // I holds the shift like ev_[0,c] holds its bounds: a number, or a parameter name
+            explicit shifted_transducer(transducer *_child, string name, string shift):
+                transducer(), unary_transducer(_child), timed_unary_transducer(new interval(shift, shift), _child), _name(name), _shift(shift) {
+            };
+
+            virtual shifted_transducer* clone() const {
+                transducer * child_clone= child->clone();
+                return new shifted_transducer(child_clone, _name, _shift);
+            }
+
+            // the current shift: a parameter is read each time, so set_param works
+            double shift() {
+                if (I->begin_str.empty())
+                    return I->begin;
+                bool minus = (I->begin_str[0] == '-');
+                double c;
+                get_param(minus ? I->begin_str.substr(1) : I->begin_str, c);
+                return minus ? -c : c;
+            }
+
+            // as in timed_unary_transducer, but with the sign of the shift
+            void init_horizon() {
+                child->set_horizon(start_time + shift(), end_time + shift());
+            }
+
+            void init_valid_interval() {
+                child->init_valid_interval();
+                valid_start = child->valid_start - shift();
+                valid_end = child->valid_end - shift();
+            }
+
+            virtual ~shifted_transducer() {};
+
+            double compute_robustness();
+
+            void print() const{
+                print(cout);
+            };
+
+            void print(ostream &os) const {
+                os << _name;
+                os << "[t";
+                if (_shift[0] != '-') os << "+";
+                os << _shift;
+                os << "]";
+            }
+            ;
+
+    };
+    
     class constant_transducer : public transducer
     {
     public:
@@ -181,6 +288,36 @@ namespace STLRom
         };
     };
 
+    /* time transducer t */
+    class time_transducer : public transducer
+    {
+    public:
+        time_transducer(){};
+
+        void init_horizon(){};
+
+        virtual time_transducer *clone() const
+        {
+            time_transducer *T = new time_transducer();
+            T->trace_data_ptr = trace_data_ptr;
+            return T;
+        }
+
+        virtual ~time_transducer(){};
+
+        virtual double compute_robustness();
+
+        void print(ostream &os) const
+        {
+            os << "t";
+        };
+
+        void print() const
+        {
+            print(cout);
+        };
+    };
+
     /* Unary operators on signals */
 
     class abs_transducer : public unary_transducer
@@ -209,9 +346,9 @@ namespace STLRom
 
         virtual void print(ostream &os) const
         {
-            os << "abs( ";
+            os << "abs(";
             child->print(os);
-            os << " )";
+            os << ")";
         };
     };
 
@@ -281,8 +418,14 @@ namespace STLRom
         virtual void print(ostream &os) const
         {
             childL->print(os);
-            os << "+";
-            childR->print(os);
+            os << " + ";
+            if (dynamic_cast<unary_minus_transducer *>(childR)) {
+                os << "(";
+                childR->print(os);
+                os << ")";
+            } else {
+                childR->print(os);
+            }
         };
     };
 
@@ -311,7 +454,7 @@ namespace STLRom
         virtual void print(ostream &os) const
         {
             childL->print(os);
-            os << "-";
+            os << " - ";
             if (dynamic_cast<binary_transducer *>(childR) || dynamic_cast<unary_minus_transducer *>(childR)) {
                 os << "(";
                 childR->print(os);
@@ -354,7 +497,7 @@ namespace STLRom
             } else {
                 childL->print(os);                
             }
-            os << "*";
+            os << " * ";
             if (dynamic_cast<binary_transducer *>(childR) || dynamic_cast<unary_minus_transducer *>(childR)) {
                 os << "(";
                 childR->print(os);

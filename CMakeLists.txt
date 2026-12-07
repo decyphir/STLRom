@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.15)
 
 project(STLRom VERSION 0.4.0 LANGUAGES CXX)
+option(DEBUG "Enable debug code" OFF)
 
 # assumes bison and flex installed with brew
 if(APPLE)
@@ -21,7 +22,9 @@ message(STATUS "Found Bison: ${BISON_EXECUTABLE} (Version: ${BISON_VERSION})")
 message(STATUS "Found Flex: ${FLEX_EXECUTABLE} (Version: ${FLEX_VERSION})")
 
 set(CMAKE_CXX_STANDARD 11)
-# set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -g -O0 -fsanitize=address")
+
+# Uncomment to build with debug flags
+# set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DDEBUG__ -DDEBUG___")
 
 # Include directories
 include_directories(${CMAKE_SOURCE_DIR}/src)
@@ -70,7 +73,9 @@ if (BUILD_PYTHON_EXTENSION)
      ${SOURCE_FILES}
      ${BISON_MyParser_OUTPUTS}
      ${FLEX_MyScanner_OUTPUTS})
-
+  if(DEBUG)
+    target_compile_definitions(_stlrom PRIVATE DEBUG___ DEBUG__)
+  endif()
   install (
     TARGETS _stlrom
    DESTINATION stlrom

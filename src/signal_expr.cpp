@@ -15,9 +15,7 @@ namespace STLRom {
 
 /* Unary operators on signals */
 
-double abs_transducer::compute_robustness() {
-
-	// update child robustness
+double formula_signal_transducer::compute_robustness() {
 	child->compute_robustness();
 
 	auto iter = child->z.begin();
@@ -27,9 +25,73 @@ double abs_transducer::compute_robustness() {
 		double t= (*iter).time;
 		double v = (*iter).value;
 		double d = (*iter).derivative;
-		double abs_d = (v > 0) ? d : (v < 0) ? -d : fabs(d);
-		z.appendSample(t, fabs(v), abs_d);
+		z.appendSample(t, v, d);
 	}
+	z.endTime = child->z.endTime;
+
+	return z.front().value;
+}
+
+double shifted_transducer::compute_robustness() {
+	double s = shift();
+	child->compute_robustness();
+
+	auto iter = child->z.begin();
+	
+	for (; iter != child->z.end();
+			iter++) {
+		double t= (*iter).time;
+		double v = (*iter).value;
+		double d = (*iter).derivative;
+		z.appendSample(t-s, v, d);
+	}
+	z.endTime = child->z.endTime - s;
+
+	z.resize(start_time, end_time);
+
+	return z.front().value;
+}
+
+double abs_transducer::compute_robustness() {
+
+	// update child robustness
+	child->compute_robustness();
+
+	auto iter = child->z.begin();
+
+	double t_cross = std::numeric_limits<double>::infinity();
+	double d = 0;
+	
+	for (; iter != child->z.end();
+			iter++) {
+
+		double t= (*iter).time;
+		double v = (*iter).value;
+
+		if (t_cross < t - ZERO_POS) {
+			z.appendSample(t_cross, 0, fabs(d));
+		}
+
+		d = (*iter).derivative;
+		double abs_d = (v > 0) ? d : (v < 0) ? -d : fabs(d);
+		
+		if (abs_d < 0)
+			t_cross = t - fabs(v)/abs_d;
+		else
+			t_cross = std::numeric_limits<double>::infinity();
+
+		if (t_cross <= t + ZERO_POS) {
+			abs_d = fabs(d);
+			t_cross = std::numeric_limits<double>::infinity();
+		}		
+			z.appendSample(t, fabs(v), abs_d);
+	}
+
+	if (t_cross < child->z.endTime) {
+		z.appendSample(t_cross, 0, fabs(d));
+	}
+	z.endTime = child->z.endTime;
+
 	return z.front().value;
 }
 
@@ -47,6 +109,7 @@ double unary_minus_transducer::compute_robustness() {
 		double d = (*iter).derivative;
 		z.appendSample(t, -v, -d);
 	}
+	z.endTime = child->z.endTime;
 	return z.front().value;
 }
 
@@ -59,7 +122,7 @@ double plus_transducer::compute_robustness() {
 	childL->compute_robustness();
 	childR->compute_robustness();
 
-	merge_signals_with_op(z, childL->z, childR->z, [](double a, double b){return a + b;}, [](double vL, double vR, double dL, double dR){return dL + dR;});
+	merge_signals_with_op(z, childL->z, childR->z, [](double a, double b){return a + b;}, [](double vL, double vR, double dL, double dR){return dL + dR;}, false);
 
 	// auto iterL = childL->z.begin();
 	// auto iterR = childR->z.begin();
@@ -80,7 +143,7 @@ double minus_transducer::compute_robustness() {
 	childL->compute_robustness();
 	childR->compute_robustness();
 
-	merge_signals_with_op(z, childL->z, childR->z, [](double a, double b){return a - b;}, [](double vL, double vR, double dL, double dR){return dL - dR;});
+	merge_signals_with_op(z, childL->z, childR->z, [](double a, double b){return a - b;}, [](double vL, double vR, double dL, double dR){return dL - dR;}, false);
 	
 	// auto iterL = childL->z.begin();
 	// auto iterR = childR->z.begin();
@@ -101,7 +164,15 @@ double mult_transducer::compute_robustness() {
 	childL->compute_robustness();
 	childR->compute_robustness();
 
-	merge_signals_with_op(z, childL->z, childR->z, [](double a, double b){return a * b;}, [](double vL, double vR, double dL, double dR){return dL*vR + dR*vL;});
+	// nonlinear: evaluate at most Signal::dt apart
+	Signal zL = childL->z;
+	Signal zR = childR->z;
+	if (!zL.is_piecewise_constant() && !zR.is_piecewise_constant()) {
+		zL.refine(Signal::dt);
+		zR.refine(Signal::dt);
+	}
+
+	merge_signals_with_op(z, zL, zR, [](double a, double b){return a * b;}, [](double vL, double vR, double dL, double dR){return dL*vR + dR*vL;}, false);
 	// auto iterL = childL->z.begin();
 	// auto iterR = childR->z.begin();
 

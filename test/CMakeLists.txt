@@ -1,7 +1,7 @@
 project(STLRomtest)
 
 # C++ Test Executables
-set(CPP_TESTS test_driver test_until test_monitor test_stress test_stl_data test_signal_addition test_tubes test_destructor)
+set(CPP_TESTS test_driver test_until test_monitor test_stress test_stl_data test_signal_addition test_tubes test_destructor test_past_operators)
 
 foreach(t ${CPP_TESTS})
     add_executable(${t} "${CMAKE_CURRENT_SOURCE_DIR}/${t}.cpp")
@@ -23,12 +23,14 @@ endfunction()
 
 
 
-add_python_test(test_t0         test_online_rob_t0.py)
-add_python_test(test_>          test_gt.py)
-add_python_test(test_<          test_lt.py)
-add_python_test(test_or         test_or.py)
-add_python_test(test_always     test_alw.py)
-add_python_test(test_eventually test_ev.py)
-add_python_test(test_implies    test_implies.py)
-add_python_test(test_U          test_U.py)
-add_python_test(test_SetBigM    test_SetBigM.py)
+add_python_test(test_t0                 test_online_rob_t0.py)
+add_python_test(test_>                  test_gt.py)
+add_python_test(test_<                  test_lt.py)
+add_python_test(test_or                 test_or.py)
+add_python_test(test_always             test_alw.py)
+add_python_test(test_eventually         test_ev.py)
+add_python_test(test_implies            test_implies.py)
+add_python_test(test_U                  test_U.py)
+add_python_test(test_SetBigM            test_SetBigM.py)
+add_python_test(test_past_operators     test_past_operators.py)
+

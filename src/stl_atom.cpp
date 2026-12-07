@@ -6,6 +6,7 @@
 #include <map>
 #include "tools.h"
 #include <exception>
+#include <cmath>
 #include "signal_expr.h"
 #ifdef IS_PC
 #include <minmax.h>
@@ -26,6 +27,21 @@ namespace STLRom {
         itv = interval();
         if (!s_to_d(p, value))  param = p; else  itv = interval(value);
         rob_computed = false;
+    }
+
+    // extend horizon to all valid data horizon when semantics is LTR or RTR
+    void stl_atom::init_horizon() {
+        double ext_start = start_time;
+        double ext_end = end_time;
+        Semantics sem = effective_semantics();
+        if (sem == Semantics::LEFT_TIME || sem == Semantics::RIGHT_TIME) {
+            if (std::isfinite(valid_start) && valid_start < start_time)
+                ext_start = valid_start;
+            if (std::isfinite(valid_end) && valid_end > end_time)
+                ext_end = valid_end;
+        }
+        childL->set_horizon(ext_start, ext_end);
+        childR->set_horizon(ext_start, ext_end);
     }
 
     constant_transducer::constant_transducer(const string &low, const string &up) {
@@ -50,20 +66,116 @@ namespace STLRom {
         auto itR = right.begin();
 
         // Skip elements outside the overlap in the beginning
-        while (itL != left.end() && itL->time < z->beginTime) ++itL;
-        while (itR != right.end() && itR->time < z->beginTime) ++itR;
+        // Track the last skipped sample: it may be the only one covering the overlap
+        auto last_itL = itL;
+        auto last_itR = itR;
+        while (itL != childL->z.end() && itL->time < z->beginTime) { last_itL = itL; ++itL; }
+        while (itR != childR->z.end() && itR->time < z->beginTime) { last_itR = itR; ++itR; }
 
         // Iterate over both simultaneously
         bool first_pass = true;
-        double t_prev, v_prev, d_prev, v_prev_neq, d_prev_neq;
+        double t_prev, v_prev_neq, d_prev_neq;
 
-        bool previous_was_equal = false;
+        double tL = -std::numeric_limits<double>::infinity(), tR = -std::numeric_limits<double>::infinity();
 
+        // Two crossing times can round to the same time (large times, steep
+        // slopes): overwrite the last sample instead of losing the new one.
+        auto add_point = [&](double t, double v, double d) {
+            if (z->size() > 0 && t == z->endTime) { // point lies at the end of signal
+                z->back().value = v;
+                z->back().derivative = d;
+            } else {
+                z->appendSample(t, v, d);
+            }
+        };
 
-        double tL = -1, tR = -1;
+        // epsilon crossings on the piece from the previous sample (t_prev) to time t
+        auto check_crossings = [&](double t, double v_neq) {
+            {
 
-        auto last_itL = itL;
-        auto last_itR = itR;
+                // array to track +/- epsilon crossings
+                Crossing events[2];
+                int crossing_count = 0;
+          
+                // check for +epsilon crossing
+                bool plus_descending_cross = v_prev_neq > Signal::Eps && d_prev_neq < 0 && v_neq < Signal::Eps;
+                bool plus_ascending_cross = v_prev_neq < Signal::Eps && d_prev_neq > 0 && v_neq > Signal::Eps;
+                bool plus_epsilon_cross = plus_ascending_cross || plus_descending_cross;
+                double t_plus_epsilon_cross;
+                if (plus_epsilon_cross) {
+                    t_plus_epsilon_cross = t_prev + (Signal::Eps-v_prev_neq) / d_prev_neq; // t at which v is +eps
+                    events[crossing_count++] = {t_plus_epsilon_cross, true, plus_ascending_cross};
+                }
+
+                // check for -epsilon crossing
+                bool minus_descending_cross = v_prev_neq > -Signal::Eps && d_prev_neq < 0 && v_neq < -Signal::Eps;
+                bool minus_ascending_cross = v_prev_neq < -Signal::Eps && d_prev_neq > 0 && v_neq > -Signal::Eps;
+                bool minus_epsilon_cross = minus_ascending_cross || minus_descending_cross;
+                double t_minus_epsilon_cross;
+                if (minus_epsilon_cross) {
+                    t_minus_epsilon_cross = t_prev + (-Signal::Eps-v_prev_neq) / d_prev_neq; // t at which v is -eps
+                    events[crossing_count++] = {t_minus_epsilon_cross, false, minus_ascending_cross};
+                }
+
+                
+
+                // sort events by time
+                if (crossing_count == 2 && events[0].t > events[1].t) {
+                    std::swap(events[0], events[1]);
+                }
+
+                for (int i = 0; i < crossing_count; i++) {
+                    auto e = events[i];
+
+                    // Rounded data or a jump can put the computed crossing at or
+                    // after t; the sample at t already gives the correct state.
+                    if (e.t >= t) continue;
+
+                    if (e.isPlus) { // +epsilon crossing
+                        if (comp == comparator::EQUAL) {
+                            if (e.isAscending) { // leaving epsilon region
+                                add_point(e.t, -Signal::Eps, -fabs(d_prev_neq));
+                            } else { // entering epsilon region
+                                add_point(e.t, Signal::Eps, 0.);
+                            }
+                        } else if (comp == comparator::GREATERTHAN) { 
+                            if (e.isAscending) { // leaving epsilon region
+                                add_point(e.t, Signal::Eps, d_prev_neq);
+                            } else { // entering epsilon region
+                                add_point(e.t, -Signal::Eps, 0.);
+                            }
+                        } else if (comp == comparator::LESSTHAN) { 
+                            if (e.isAscending) { // leaving epsilon region
+                                add_point(e.t, -Signal::Eps, -d_prev_neq);
+                            } else { // entering epsilon region
+                                add_point(e.t, -Signal::Eps, 0.);
+                            }
+                        }
+                    } else { // -epsilon crossing
+                        if (comp == comparator::EQUAL) { 
+                            if (e.isAscending) { // entering epsilon region
+                                add_point(e.t, Signal::Eps, 0.);
+                            } else { // leaving epsilon region
+                                add_point(e.t, -Signal::Eps, -fabs(d_prev_neq));
+                            }
+                        } else if (comp == comparator::GREATERTHAN) { 
+                            if (e.isAscending) { // entering epsilon region
+                                add_point(e.t, -Signal::Eps, 0.);
+                            } else { // leaving epsilon region
+                                add_point(e.t, -Signal::Eps, d_prev_neq);
+                            }
+                        } else if (comp == comparator::LESSTHAN) { 
+                            if (e.isAscending) { // entering epsilon region
+                                add_point(e.t, -Signal::Eps, 0.);
+                            } else { // leaving epsilon region
+                                add_point(e.t, Signal::Eps, -d_prev_neq);
+                            }
+                        }
+                    } 
+                }
+            }
+
+        };
 
         while(tL < endTime || tR < endTime) {
             tL = (itL != left.end()) ? itL->time : std::numeric_limits<double>::infinity();
@@ -79,11 +191,10 @@ namespace STLRom {
 
             bool advance_L = false;
             bool advance_R = false;
-            bool equals = false;
-            bool first_eq_ineq = false; // first point in a subseries of equality points or inequality points (for comp::equal)
 
-            auto& sL = (itL != left.end()) ? *itL : *(last_itL);
-            auto& sR = (itR != right.end()) ? *itR : *(last_itR);
+            auto& sL = (itL != childL->z.end()) ? *itL : *(last_itL);
+            auto& sR = (itR != childR->z.end()) ? *itR : *(last_itR);
+
             double dL = (sL).derivative;
             double dR = (sR).derivative;
 
@@ -147,106 +258,21 @@ namespace STLRom {
                     dt = dL - dR;
                 }
                 
-                equals = false;
 
                 if ((v_neq < Signal::Eps && v_neq > -Signal::Eps) || (v_neq == Signal::Eps && d_neq < 0) || (v_neq == -Signal::Eps && d_neq > 0)) {
                     vt = Signal::Eps;
                     dt = 0;   
-                    equals = true;
                 }
-
-                if(first_pass || equals != previous_was_equal) first_eq_ineq = true; // first point in a consecutive subseries at which the or inequality holds (change of state)                
-                
-                previous_was_equal = equals;
                 
                 break;
             }
 
-            if (!first_pass) {
-
-                // array to track +/- epsilon crossings
-                Crossing events[2];
-                int crossing_count = 0;
-          
-                // check for +epsilon crossing
-                bool plus_descending_cross = v_prev_neq > Signal::Eps && d_prev_neq < 0 && v_neq < Signal::Eps;
-                bool plus_ascending_cross = v_prev_neq < Signal::Eps && d_prev_neq > 0 && v_neq > Signal::Eps;
-                bool plus_epsilon_cross = plus_ascending_cross || plus_descending_cross;
-                double t_plus_epsilon_cross;
-                if (plus_epsilon_cross) {
-                    t_plus_epsilon_cross = t_prev + (Signal::Eps-v_prev_neq) / d_prev_neq; // t at which v is +eps
-                    events[crossing_count++] = {t_plus_epsilon_cross, true, plus_ascending_cross};
-                }
-
-                // check for -epsilon crossing
-                bool minus_descending_cross = v_prev_neq > -Signal::Eps && d_prev_neq < 0 && v_neq < -Signal::Eps;
-                bool minus_ascending_cross = v_prev_neq < -Signal::Eps && d_prev_neq > 0 && v_neq > -Signal::Eps;
-                bool minus_epsilon_cross = minus_ascending_cross || minus_descending_cross;
-                double t_minus_epsilon_cross;
-                if (minus_epsilon_cross) {
-                    t_minus_epsilon_cross = t_prev + (-Signal::Eps-v_prev_neq) / d_prev_neq; // t at which v is -eps
-                    events[crossing_count++] = {t_minus_epsilon_cross, false, minus_ascending_cross};
-                }
-
-                
-
-                // sort events by time
-                if (crossing_count == 2 && events[0].t > events[1].t) {
-                    std::swap(events[0], events[1]);
-                }
-
-                for (int i = 0; i < crossing_count; i++) {
-                    auto e = events[i];
-
-                    if (e.isPlus) { // +epsilon crossing
-                        if (comp == comparator::EQUAL) {
-                            if (e.isAscending) { // leaving epsilon region
-                                z->appendSample(e.t, -Signal::Eps, -fabs(d_prev_neq));
-                            } else { // entering epsilon region
-                                z->appendSample(e.t, Signal::Eps, 0.);
-                            }
-                        } else if (comp == comparator::GREATERTHAN) { 
-                            if (e.isAscending) { // leaving epsilon region
-                                z->appendSample(e.t, Signal::Eps, d_prev_neq);
-                            } else { // entering epsilon region
-                                z->appendSample(e.t, -Signal::Eps, 0.);
-                            }
-                        } else if (comp == comparator::LESSTHAN) { 
-                            if (e.isAscending) { // leaving epsilon region
-                                z->appendSample(e.t, -Signal::Eps, -d_prev_neq);
-                            } else { // entering epsilon region
-                                z->appendSample(e.t, -Signal::Eps, 0.);
-                            }
-                        }
-                    } else { // -epsilon crossing
-                        if (comp == comparator::EQUAL) { 
-                            if (e.isAscending) { // entering epsilon region
-                                z->appendSample(e.t, Signal::Eps, 0.);
-                            } else { // leaving epsilon region
-                                z->appendSample(e.t, -Signal::Eps, -fabs(d_prev_neq));
-                            }
-                        } else if (comp == comparator::GREATERTHAN) { 
-                            if (e.isAscending) { // entering epsilon region
-                                z->appendSample(e.t, -Signal::Eps, 0.);
-                            } else { // leaving epsilon region
-                                z->appendSample(e.t, -Signal::Eps, d_prev_neq);
-                            }
-                        } else if (comp == comparator::LESSTHAN) { 
-                            if (e.isAscending) { // entering epsilon region
-                                z->appendSample(e.t, -Signal::Eps, 0.);
-                            } else { // leaving epsilon region
-                                z->appendSample(e.t, Signal::Eps, -d_prev_neq);
-                            }
-                        }
-                    } 
-                }
-            }
+            if (!first_pass) check_crossings(t, v_neq);
 
             z->appendSample(t, vt, dt);
 
             t_prev = t;
-            v_prev = vt;
-            d_prev = dt;
+ 
             d_prev_neq = d_neq;
             v_prev_neq = v_neq;
 
@@ -256,7 +282,12 @@ namespace STLRom {
             first_pass = false;
         }
       
-        z->endTime = end_time; // I know, can be confusing. 
+        // the last piece, from the last sample to endTime, can also cross the epsilon band
+        if (!first_pass && t_prev < endTime)
+            check_crossings(endTime, v_prev_neq + d_prev_neq*(endTime - t_prev));
+
+        //z.endTime = endTime;        
+        z->endTime = childL->end_time; // end_time, unless LEFT_TIME or RIGHT_TIME extended it
     }
        
     double stl_atom::compute_robustness() {
@@ -287,17 +318,23 @@ namespace STLRom {
         }
 
         Signal z_space;
-        switch (Signal::semantics) {
+        switch (effective_semantics()) {
 			case Semantics::SPACE:
                 z.simplify();
 	        	return z.front().value;    
 			case Semantics::LEFT_TIME:
                 z_space = z;
                 z.compute_left_time_rob(z_space);
+                if (z.empty()) return std::numeric_limits<double>::quiet_NaN();
+                if (childL->start_time < start_time || childL->end_time > end_time)
+                    z.resize(start_time, end_time);
                 return z.front().value;
             case Semantics::RIGHT_TIME:
                 z_space = z;
                 z.compute_right_time_rob(z_space);
+                if (z.empty()) return std::numeric_limits<double>::quiet_NaN();
+                if (childL->start_time < start_time || childL->end_time > end_time)
+                    z.resize(start_time, end_time);
                 return z.front().value;
             case Semantics::BOOLEAN:
                 z_space = z;
@@ -320,9 +357,11 @@ namespace STLRom {
 #endif
         short i = signal_map[variable];
         z = trace_data_ptr->at(i); // that a deep copy right ?
-        z.resize(start_time,end_time); // TODO we should note here what the data horizon available is                  
+
+        z.resize(start_time,end_time); // TODO we should note here what the data horizon available is 
 
         #ifdef DEBUG__
+        cout << "OUT z:" << z << endl;
         printf("<< signal_transducer::compute_robustness      OUT.\n");
 #endif
         return z.front().value;
@@ -351,16 +390,24 @@ namespace STLRom {
 
         z.clear_all();
         z.appendSample(start_time,value,itv);
-        z.appendSample(end_time,value,itv);
+        // z.appendSample(end_time,value,itv);
         z.endTime = end_time;
         rob_computed = true;
         
 #ifdef DEBUG__
+        cout << "OUT z:" << z << endl;
         printf("<< constant_transducer::compute_robustness OUT.\n");
 #endif
         return value;
     }
 
+
+    double time_transducer::compute_robustness() {
+        z.clear();
+        z.appendSample(start_time, start_time, 1.);
+        z.endTime = end_time;
+        return start_time;
+    }
 
     void stl_atom::fill_robustness_map(robustness_map_t &rob_map, int depth) {
         childL->fill_robustness_map(rob_map, depth+1);

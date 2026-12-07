@@ -16,6 +16,7 @@ namespace STLRom {
 
     double Signal::BigM = 10000.;
     double Signal::Eps = 1e-10;
+    double Signal::dt = std::numeric_limits<double>::infinity();
 
     /* 
      * class Signal member functions
@@ -133,7 +134,38 @@ namespace STLRom {
         if (endTime> back().time) 
             push_back(Sample(endTime, back().valueAt(endTime),0.));
     }
-    
+
+    // refines a signal to a grid of step time steps
+    // used for nonlinear operations on dt to get a better result
+    void Signal::refine(double step) {
+        if (!(step > 0.) || std::isinf(step) || empty())
+            return;
+        std::deque<Sample> out;
+        for (auto it = begin(); it != end(); ++it) {
+            out.push_back(*it);
+            double t_next = (std::next(it) != end()) ? std::next(it)->time : endTime;
+            double k = std::floor(it->time / step) + 1.;
+            while (k * step <= it->time + ZERO_POS)
+                k += 1.;
+
+            double g = k * step;
+            while (g < t_next - ZERO_POS) {
+                out.push_back(Sample(g, it->valueAt(g), it->derivative));
+                k += 1.;
+                g = k * step;
+            }
+        }
+        std::deque<Sample>::swap(out);
+    }
+
+    // true if every sample has zero derivative
+    bool Signal::is_piecewise_constant() const {
+        for (const auto& s : *this)
+            if (s.derivative != 0.)
+                return false;
+        return true;
+    }
+
     void Signal::appendSample(double t, double v) {
         appendSample(t,v,0.,false);
     }
@@ -281,30 +313,49 @@ namespace STLRom {
         if (size() < 3)
             return;
 
-        double initial_size = size();
+        if (empty()) return;
+        double first_time = front().time;
         push_back(front());
         pop_front();
+
+        while (front().time == first_time && size() > 1)
+            pop_front();
         
-        for (int i=0; i<initial_size-1; i++) {
-            if( fabs(back().valueAt(front().time) - front().value) > ZERO_POS || fabs(back().derivative - front().derivative) > ZERO_POS) {
+        while (front().time != first_time) {
+            // FIXME : temporary fix for unexplained double time problem in eventually
+            // the temporary keeps the last sample with the same time stamp
+            if (fabs(back().time - front().time) < ZERO_POS ) {
+                if (back().time == first_time) {
+                    front().time = first_time; // additional check to avoid infinite loop
+                }
+                pop_back();
+                push_back(front());
+            }
+            else if( (fabs(back().valueAt(front().time) - front().value) > ZERO_POS || fabs(back().derivative - front().derivative) > ZERO_POS)) {
                 push_back(front());
             }
             pop_front();
         }
 
         // check last sample
-        if (back().time < endTime)
+        if (back().time < endTime){
             push_back(Sample(endTime, back().valueAt(endTime), 0.));
-
+        }
 #ifdef DEBUG___	
         cout << "OUT: " << *this << endl;
         printf("<<<Signal::simplify:                          OUT.\n");
 #endif
     }
 
-    // Resize signal to begin at time t_start and end at time t_end 
+    // resizes signal to t_start and t_end
+    // t_start < beginTime : first value is held with derivative 0
+    // t_end > endTime : last value is held with derivative 0
     void Signal::resize(double t_start, double t_end) {
-
+#ifdef DEBUG___
+        printf(">>>Signal::resize:                          IN.\n" );
+        cout << "to (" << t_start << ", " << t_end << ")\n"; 
+        cout << "IN: " << *this << endl;
+#endif
         // Sanitize inputs
         if (empty())
             return;
@@ -320,74 +371,86 @@ namespace STLRom {
                  
         // if t_start after endTime
         if (t_start>=endTime) {
-            double v = back().valueAt(t_start);
-            double d = back().derivative;
+            double v = back().valueAt(endTime);
             clear_all();
-            push_front(Sample(t_start, v, d));
+            push_front(Sample(t_start, v, 0.));
             lower_signal.push_front(Sample(t_start, -BigM, 0.));
             upper_signal.push_front(Sample(t_start, BigM, 0.));
         } 
         // if t_end before beginTime
         else if (t_end<beginTime) {
-            double v = front().valueAt(t_start);
-            double d = front().derivative;
+            double v = front().value;
             clear_all();
-            push_front(Sample(t_start, v, d));    
+            push_front(Sample(t_start, v, 0.));    
             lower_signal.push_front(Sample(t_start, -BigM, 0.));
             upper_signal.push_front(Sample(t_start, BigM, 0.));      
         }
         else {
-            //trim or extend front of signal
-            Sample s, s_low, s_up;
-            if (front().time > t_start) {
-                s=front();
-                pop_front();
-            } else {
-                while(size()>1 && front().time < t_start) {
-                    s=front();
-                    pop_front();
-                }
+            //trim or extend front of signal: before the data, hold the first value
+            Sample first(t_start, front().value, 0.);
+            Sample first_low(t_start, lower_signal.front().value, 0.);
+            Sample first_up(t_start, upper_signal.front().value, 0.);
+            while(!empty() && front().time < t_start) 
+            {    
+                first = front();
+                pop_front();        
             }
+
             if (lower_signal.empty()) lower_signal.push_back(Sample(t_start,-BigM,0));
-            if (lower_signal.front().time > t_start) {
-                s_low=front();
-                pop_front();
-            } else {
-                while(lower_signal.size()>1 && lower_signal.front().time < t_start) {
-                    s_low=lower_signal.front();
-                    lower_signal.pop_front();
-                }
+            while(!lower_signal.empty() && lower_signal.front().time < t_start) {
+                first_low = lower_signal.front();
+                lower_signal.pop_front();
             }
             if (upper_signal.empty()) upper_signal.push_back(Sample(t_start,BigM,0));
-            if (upper_signal.front().time > t_start) {
-                s_up=front();
-                pop_front();
-            } else {
-                while(upper_signal.size()>1 && upper_signal.front().time < t_start) {
-                    s_up=upper_signal.front();
-                    upper_signal.pop_front();
-                }
+            while(!upper_signal.empty() && upper_signal.front().time < t_start) {
+                first_up = upper_signal.front();
+                upper_signal.pop_front();
             }
             
-            if (front().time != t_start) {
-                Sample new_front = Sample(t_start, s.valueAt(t_start), s.derivative);
+            // All samples were before t_start: the last one still covers it
+            if (empty() || fabs(front().time - t_start) > ZERO_POS) {
+                Sample new_front = Sample(t_start, first.valueAt(t_start), first.derivative);
                 push_front(new_front);
             }
-            if (lower_signal.front().time != t_start) {
-                Sample new_front = Sample(t_start, s_low.valueAt(t_start), s_low.derivative);
+            // within rounding of t_start: move it there, so no sample sits outside [begin, end]
+            else front().time = t_start;
+            if (lower_signal.empty() || fabs(lower_signal.front().time - t_start) > ZERO_POS) {
+                Sample new_front = Sample(t_start, first_low.valueAt(t_start), first_low.derivative);
                 lower_signal.push_front(new_front);
             }
-            if (upper_signal.front().time != t_start) {
-                Sample new_front = Sample(t_start, s_up.valueAt(t_start), s_up.derivative);
+            else lower_signal.front().time = t_start;
+            if (upper_signal.empty() || fabs(upper_signal.front().time - t_start) > ZERO_POS) {
+                Sample new_front = Sample(t_start, first_up.valueAt(t_start), first_up.derivative);
                 upper_signal.push_front(new_front);
             }
-            //trim end of signal
-            while(t_end<back().time) pop_back();
-            while(t_end<lower_signal.back().time) lower_signal.pop_back();
-            while(t_end<upper_signal.back().time) upper_signal.pop_back();
+            else upper_signal.front().time = t_start;
+            //trim or extend end of signal
+            // Keep one sample: it can sit just after t_end through rounding
+            while(size() > 1 && t_end<back().time) pop_back();
+            while(size() > 1 && t_end<lower_signal.back().time) lower_signal.pop_back();
+            while(size() > 1 && t_end<upper_signal.back().time) upper_signal.pop_back();
+
+            if (t_end > endTime + ZERO_POS) {
+                if (back().time < endTime - ZERO_POS)
+                    push_back(Sample(endTime, back().valueAt(endTime), 0.));
+                else
+                    back().derivative = 0.;
+                if (lower_signal.back().time < endTime - ZERO_POS)
+                    lower_signal.push_back(Sample(endTime, lower_signal.back().valueAt(endTime), 0.));
+                else
+                    lower_signal.back().derivative = 0.;
+                if (upper_signal.back().time < endTime - ZERO_POS)
+                    upper_signal.push_back(Sample(endTime, upper_signal.back().valueAt(endTime), 0.));
+                else
+                    upper_signal.back().derivative = 0.;
+            }
         }
         beginTime = t_start;
         endTime = t_end;
+#ifdef DEBUG___	
+        cout << "OUT: " << *this << endl;
+        printf("<<<Signal::resize:                          OUT.\n");
+#endif
     }
     
     // Resize signal to begin at time t_start and end at time t_end, with value v between endTime and t_end
@@ -426,6 +489,32 @@ namespace STLRom {
         }
     }
 
+    void Signal::reverse() {
+        if (empty()) return;
+
+        double T = beginTime + endTime;
+
+        if(fabs(back().time - endTime) > ZERO_POS) {
+            push_back(Sample(endTime, back().valueAt(endTime), back().derivative));
+        }
+
+        std::reverse(begin(), end());
+
+        for (Signal::iterator i = begin(); i != end(); ++i) {
+            i->time = T - i->time;
+        }
+
+        if (size() > 1) {
+            for (size_t idx = 0; idx + 1 < size(); ++idx) {
+                Sample &next = (*this)[idx + 1];
+                (*this)[idx].value = next.value + next.derivative * (next.time - (*this)[idx].time);
+                (*this)[idx].derivative = -next.derivative;
+            }
+        }
+        back().derivative = -back().derivative;
+
+    }
+    
     // TODO also write and read lower and upper signal
     void Signal::read_from_file(const string& filename)
     {
@@ -469,11 +558,16 @@ namespace STLRom {
             throw std::invalid_argument("Could not open file " + filename + " for writing");
         }
 
-        for (const auto& sample : *this) {
-            file << sample.time << "," << sample.value << "," << sample.derivative << "\n";
+        if (this->empty()) {
+            return;
         }
 
-        file << endTime << "," << back().valueAt(endTime) << ",0\n"; // FIXME: is 0 derivative correct here ?
+        for (const auto& sample : *this) {
+            file << std::setprecision (15) << sample.time << "," << sample.value << "," << sample.derivative << "\n";
+        }
+
+        if (back().time < endTime)
+            file << endTime << "," << back().valueAt(endTime) << ",0\n"; // FIXME: is 0 derivative correct here ?
     }
     
 
@@ -525,13 +619,13 @@ namespace STLRom {
         // Addition of two signals defined on the intersection of time domains.
         // TODO Compute on the union of time domains?
         Signal result;
-    	merge_signals_with_op(result, *this, that, [](double a, double b){return a + b;}, [](double, double, double dL, double dR){return dL + dR;});
+    	merge_signals_with_op(result, *this, that, [](double a, double b){return a + b;}, [](double, double, double dL, double dR){return dL + dR;}, false);
         fesetround(FE_DOWNWARD);
         Signal low(lower_signal);
         Signal t_low(that.lower_signal);
         Signal r_low(result.lower_signal);
         r_low.clear();
-    	merge_signals_with_op(r_low, low, t_low, [](double a, double b){return a + b;}, [](double, double, double dL, double dR){return dL + dR;});
+    	merge_signals_with_op(r_low, low, t_low, [](double a, double b){return a + b;}, [](double, double, double dL, double dR){return dL + dR;}, false);
         r_low.simplify();
         result.lower_signal = r_low;
         fesetround(FE_UPWARD);
@@ -539,7 +633,7 @@ namespace STLRom {
         Signal t_up(that.upper_signal);
         Signal r_up(result.upper_signal);
         r_up.clear();
-    	merge_signals_with_op(r_up, up, t_up, [](double a, double b){return a + b;}, [](double, double, double dL, double dR){return dL + dR;});
+    	merge_signals_with_op(r_up, up, t_up, [](double a, double b){return a + b;}, [](double, double, double dL, double dR){return dL + dR;}, false);
         r_up.simplify();
         result.upper_signal = r_up;
         fesetround(FE_TONEAREST);

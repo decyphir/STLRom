@@ -100,6 +100,23 @@
 "until"   { return STLRom::Parser::make_UNTIL(yylloc); }
 "until_"  { return STLRom::Parser::make_UNTIL(yylloc); }
 
+"H"       { return STLRom::Parser::make_HIST(yylloc); }
+"H_"      { return STLRom::Parser::make_HIST(yylloc); }
+"hist"     { return STLRom::Parser::make_HIST(yylloc); }
+"hist_"    { return STLRom::Parser::make_HIST(yylloc); }
+
+"O"         { return STLRom::Parser::make_ONCE(yylloc); }
+"O_"        { return STLRom::Parser::make_ONCE(yylloc); }
+"once"      { return STLRom::Parser::make_ONCE(yylloc); }
+"once_"     { return STLRom::Parser::make_ONCE(yylloc); }
+
+"S"          { return STLRom::Parser::make_SINCE(yylloc); }
+"S_"         { return STLRom::Parser::make_SINCE(yylloc); }
+"since"      { return STLRom::Parser::make_SINCE(yylloc); }
+"since_"     { return STLRom::Parser::make_SINCE(yylloc); }
+
+"inv"     { return STLRom::Parser::make_INV(yylloc); }
+
 "and"     { return STLRom::Parser::make_AND(yylloc); }
 "or"      { return STLRom::Parser::make_OR(yylloc); }
 "not"     { return STLRom::Parser::make_NOT(yylloc); }
@@ -109,6 +126,10 @@
 
 "t"        { return STLRom::Parser::make_TIME(yylloc); }
 "abs"      { return STLRom::Parser::make_ABS(yylloc); }
+"sat"      { return STLRom::Parser::make_SAT(yylloc); }
+"ltr"      { return STLRom::Parser::make_LTR(yylloc); }
+"rtr"      { return STLRom::Parser::make_RTR(yylloc); }
+"rho"      { return STLRom::Parser::make_RHO(yylloc); }
 "param"    { return STLRom::Parser::make_PARAM_DECL(yylloc); }
 "interval" { return STLRom::Parser::make_INTERVAL_DECL(yylloc); }
 "test"     { return STLRom::Parser::make_TEST(yylloc); }
@@ -118,6 +139,10 @@
 
     if (m_driver.formula_map.find(yytext) != m_driver.formula_map.end()) {
         return STLRom::Parser::make_PHI_ID(yytext, yylloc);
+    }
+    else
+    if (m_driver.function_map.find(yytext) != m_driver.function_map.end()) {
+        return STLRom::Parser::make_FUNC_ID(yytext, yylloc);
     }
     else        
     if (m_driver.worker.param_map.find(yytext) != m_driver.worker.param_map.end()

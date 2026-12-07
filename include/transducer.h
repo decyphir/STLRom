@@ -1,6 +1,7 @@
 #ifndef __TRANSDUCER_H
 #define __TRANSDUCER_H
 #include <map>
+#include <limits>
 #include <stdlib.h>
 #include <vector>
 #include <iterator>
@@ -42,6 +43,16 @@ namespace STLRom {
         // interval of time for which the transducer needs to provide values
         double start_time, end_time;
 
+        // interval of time backed by the data, set by init_valid_interval()
+        // (-inf, +inf) by default, for constant transducers
+        double valid_start = -std::numeric_limits<double>::infinity();
+        double valid_end = std::numeric_limits<double>::infinity();
+
+        // semantics set by sat/ltr/rtr/rho above this node (only atoms use it);
+        // unset: atoms use the global Signal::semantics
+        bool has_local_semantics = false;
+        Semantics local_semantics = Semantics::SPACE;
+
         // z is estimated robustness signal
         Signal z;
 
@@ -59,6 +70,9 @@ namespace STLRom {
 
         // Initializes horizons
         virtual void init_horizon();
+
+        // Interval of times at which this formula can be computed from the data alone
+        virtual void init_valid_interval();
 
         inline void set_horizon(double s, double e) {
             start_time = s;
@@ -140,10 +154,11 @@ namespace STLRom {
 
         explicit unary_transducer(transducer *_child) :
 			transducer(), child(_child) {
-            init_horizon();
+            // init_horizon();
         };
 
         void init_horizon();
+        void init_valid_interval();
         void reset();
 
         virtual void set_trace_data_ptr(const trace_data &trace) {
@@ -183,15 +198,16 @@ namespace STLRom {
         binary_transducer(): transducer() {
             childL = nullptr;
             childR = nullptr;
-            init_horizon();
+            // init_horizon();
         };
 
         explicit binary_transducer(transducer *_childL,transducer *_childR) :
 			transducer(), childL(_childL), childR(_childR) {
-            init_horizon();
+            // init_horizon();
         };
 
         void init_horizon();
+        void init_valid_interval();
         void reset();
         
         virtual void set_trace_data_ptr(const trace_data &trace) {
@@ -234,23 +250,51 @@ namespace STLRom {
 
         timed_unary_transducer():unary_transducer()  {
             I = new interval();
-            init_horizon();
+            // init_horizon();
         };
 
         timed_unary_transducer(transducer *_child): unary_transducer(_child){
             I = new interval();
-            init_horizon();
+            // init_horizon();
         };
 
         timed_unary_transducer(interval *_I, transducer *_child): unary_transducer(_child), I(_I){
-            init_horizon();
+            // init_horizon();
         };
 
         void init_horizon();
+        void init_valid_interval();
         
         virtual double get_end_complete();
 
         virtual ~timed_unary_transducer() {
+            delete I;
+        };
+    };
+
+    class past_timed_unary_transducer: virtual public unary_transducer {
+    public:
+
+        interval *I;
+
+        past_timed_unary_transducer():unary_transducer()  {
+            I = new interval();
+            // init_horizon();
+        };
+
+        past_timed_unary_transducer(transducer *_child): unary_transducer(_child){
+            I = new interval();
+            // init_horizon();
+        };
+
+        past_timed_unary_transducer(interval *_I, transducer *_child): unary_transducer(_child), I(_I){
+            // init_horizon();
+        };
+
+        void init_horizon();
+        void init_valid_interval();
+
+        virtual ~past_timed_unary_transducer() {
             delete I;
         };
     };
@@ -264,19 +308,20 @@ namespace STLRom {
 
         timed_binary_transducer():binary_transducer()  {
             I = new interval();
-            init_horizon();
+            // init_horizon();
         };
 
         timed_binary_transducer(transducer *_childL, transducer *_childR): binary_transducer(_childL, _childR){
             I = new interval();
-            init_horizon();
+            // init_horizon();
         };
 
         timed_binary_transducer( transducer *_childL, interval *_I,transducer *_childR): binary_transducer(_childL, _childR), I(_I){
-            init_horizon();
+            // init_horizon();
         };
 
         void init_horizon();
+        void init_valid_interval();
         
         // TODO
         //virtual double get_end_time_complete();
@@ -284,6 +329,38 @@ namespace STLRom {
         //virtual double get_end_time_complete_up();
 
         virtual ~timed_binary_transducer() {
+            delete I;
+        };
+    };
+
+    class past_timed_binary_transducer: virtual public binary_transducer {
+    public:
+
+        interval *I;
+
+        past_timed_binary_transducer():binary_transducer()  {
+            I = new interval();
+            // init_horizon();
+        };
+
+        past_timed_binary_transducer(transducer *_childL, transducer *_childR): binary_transducer(_childL, _childR){
+            I = new interval();
+            // init_horizon();
+        };
+
+        past_timed_binary_transducer( transducer *_childL, interval *_I,transducer *_childR): binary_transducer(_childL, _childR), I(_I){
+            // init_horizon();
+        };
+
+        void init_horizon();
+        void init_valid_interval();
+        
+        // TODO
+        //virtual double get_end_time_complete();
+        //virtual double get_end_time_complete_low();
+        //virtual double get_end_time_complete_up();
+
+        virtual ~past_timed_binary_transducer() {
             delete I;
         };
     };
@@ -487,7 +564,7 @@ namespace STLRom {
             I->print(os);
             os << " (";
             child->print(os);
-            os << ") ";
+            os << ")";
         }
         ;
 
@@ -526,10 +603,91 @@ namespace STLRom {
             I->print(os);
             os << " (";
             child->print(os);
-            os << ") ";
+            os << ")";
         }
 
     };
+
+    class once_transducer: public past_timed_unary_transducer {
+    public:
+
+        explicit once_transducer(interval *_I, transducer *_child) :
+            unary_transducer(_child),past_timed_unary_transducer(_I, _child)   {
+        };
+
+        virtual once_transducer* clone() const {
+            transducer * child_clone= child->clone();
+            interval *Iclone = new interval(*I);
+            return new once_transducer(Iclone, child_clone);
+        }
+
+        virtual ~once_transducer() { // child is killed by unary transducer and interval by timed_unary_transducer
+        }
+
+        double compute_robustness();
+        double compute_lower_rob();
+        double compute_upper_rob();
+
+        void fill_robustness_map(robustness_map_t &rob_map, int depth);
+
+        void fill_online_robustness_map(robustness_map_t &rob_map, int depth);
+
+
+        void print() const{
+            print(cout);
+        };
+
+        virtual void print(ostream &os) const {
+            os << "once_";
+            I->print(os);
+            os << " (";
+            child->print(os);
+            os << ")";
+        }
+        ;
+
+    };
+
+    class hist_transducer: public past_timed_unary_transducer {
+    public:
+
+        explicit hist_transducer(interval *_I, transducer *_child) :
+            unary_transducer(_child),past_timed_unary_transducer(_I, _child)   {
+        };
+
+        virtual hist_transducer* clone() const {
+            transducer * child_clone= child->clone();
+            interval *Iclone = new interval(*I);
+            return new hist_transducer(Iclone, child_clone);
+        }
+
+        virtual ~hist_transducer() { // child is killed by unary transducer and interval by timed_unary_transducer
+        }
+
+        double compute_robustness();
+        double compute_lower_rob();
+        double compute_upper_rob();
+
+        void fill_robustness_map(robustness_map_t &rob_map, int depth);
+
+        void fill_online_robustness_map(robustness_map_t &rob_map, int depth);
+
+
+        void print() const{
+            print(cout);
+        };
+
+        virtual void print(ostream &os) const {
+            os << "hist_";
+            I->print(os);
+            os << " (";
+            child->print(os);
+            os << ")";
+        }
+        ;
+
+    };
+
 
     class until_transducer: public timed_binary_transducer {
 
@@ -564,6 +722,51 @@ namespace STLRom {
             os << "(";
             childL->print(os);
             os << ") until_";
+            I->print(os);
+            os << " (";
+            childR->print(os);
+            os << ")";
+        }
+        ;
+
+    };
+
+    class since_transducer: public past_timed_binary_transducer {
+
+    public:
+        explicit since_transducer(transducer *_childL, interval *_I, transducer *_childR) :
+			transducer(), binary_transducer(_childL, _childR), past_timed_binary_transducer(_childL, _I, _childR) {
+        }
+
+        virtual since_transducer* clone() const {
+            transducer * childL_clone= childL->clone();
+            transducer * childR_clone= childR->clone();
+            interval *Iclone = new interval(*I);
+            return new since_transducer(childL_clone, Iclone, childR_clone);
+        }
+
+        virtual ~since_transducer() {
+        }
+
+        double compute_robustness();
+        double compute_lower_rob();
+        double compute_upper_rob();
+
+        // since of two child signals (their z, z_low or z_up), written into out
+        void compute_since(Signal &out, const Signal &zL, const Signal &zR);
+
+        // void fill_robustness_map(robustness_map_t &rob_map, int depth);
+
+        // void fill_online_robustness_map(robustness_map_t &rob_map, int depth);
+
+        void print() const{
+            print(cout);
+        };
+
+        virtual void print(ostream &os) const {
+            os << "(";
+            childL->print(os);
+            os << ") since_";
             I->print(os);
             os << " (";
             childR->print(os);
@@ -614,6 +817,13 @@ namespace STLRom {
         ~stl_atom() {
         };
 
+        // the local semantics if set, else the global one
+        Semantics effective_semantics() const {
+            return has_local_semantics ? local_semantics : Signal::semantics;
+        }
+
+        void init_horizon();
+
         double compute_robustness();
         double compute_lower_rob();
         double compute_upper_rob();
@@ -650,6 +860,95 @@ namespace STLRom {
     private:
         void compute_robustness(const Signal &left, const Signal &right, comparator comp, Signal* z);
         void compute_upper_in_robustness(const Signal &left_low, const Signal &left_up, const Signal &right_low, const Signal &right_up, Signal* z_up);
+    };
+
+    class past_transducer: public unary_transducer {
+
+        public:
+
+            explicit past_transducer(transducer *_child):
+                transducer(), unary_transducer(_child) {
+            };
+
+            virtual past_transducer* clone() const {
+                transducer * child_clone= child->clone();
+                return new past_transducer(child_clone);
+            }
+
+            virtual ~past_transducer() {};
+
+            double compute_robustness();
+
+            // TODO
+            // double compute_lower_rob();
+            // double compute_upper_rob();
+
+            // void fill_robustness_map(robustness_map_t &rob_map, int depth);
+
+            // void fill_online_robustness_map(robustness_map_t &rob_map, int depth);
+
+
+            void print() const{
+                print(cout);
+            };
+
+            void print(ostream &os) const {
+                os << "inv(";
+                child->print(os);
+                os << ")";
+            }
+            ;
+
+    };
+
+    /* Semantics operators: sat, ltr, rtr, rho */
+
+    // sets sem on every node below t that has no local semantics yet
+    void propagate_semantics(transducer *t, Semantics sem);
+
+    // sat(phi), ltr(phi), rtr(phi), rho(phi): phi with its atoms in the BOOLEAN,
+    // LEFT_TIME, RIGHT_TIME or SPACE semantics, whatever the global one.
+    // The node itself passes its child's results through unchanged.
+    class semantics_transducer: public unary_transducer {
+
+        public:
+
+            Semantics sem;
+
+            semantics_transducer(transducer *_child, Semantics _sem):
+                transducer(), unary_transducer(_child), sem(_sem) {
+                has_local_semantics = true;
+                local_semantics = sem;
+                propagate_semantics(child, sem);
+            };
+
+            virtual semantics_transducer* clone() const {
+                return new semantics_transducer(child->clone(), sem);
+            }
+
+            virtual ~semantics_transducer() {};
+
+            double compute_robustness();
+            double compute_lower_rob();
+            double compute_upper_rob();
+
+            void fill_robustness_map(robustness_map_t &rob_map, int depth);
+            void fill_online_robustness_map(robustness_map_t &rob_map, int depth);
+
+            void print() const{
+                print(cout);
+            };
+
+            void print(ostream &os) const {
+                switch (sem) {
+                case Semantics::BOOLEAN: os << "sat("; break;
+                case Semantics::LEFT_TIME: os << "ltr("; break;
+                case Semantics::RIGHT_TIME: os << "rtr("; break;
+                case Semantics::SPACE: os << "rho("; break;
+                }
+                child->print(os);
+                os << ")";
+            };
     };
 
     std::ostream& operator<<(std::ostream& os, const transducer& T);

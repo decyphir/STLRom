@@ -29,6 +29,29 @@
 #include "stl_driver.h"
 #include "interval.h"
 #include "transducer.h"
+#include <stdexcept>
+
+namespace {
+// Returns the formula called phi_in; throws std::invalid_argument (ValueError in Python) if there is none.
+STLRom::transducer *find_formula(const std::map<std::string, STLRom::transducer *> &formula_map,
+                                 const std::string &phi_in)
+{
+    auto it = formula_map.find(phi_in);
+    if (it != formula_map.end() && it->second != nullptr)
+        return it->second;
+
+    std::string msg = "Formula '" + phi_in + "' is not defined.";
+    if (formula_map.empty())
+        msg += " No formula has been parsed yet.";
+    else
+    {
+        msg += " Defined formulas:";
+        for (const auto &f : formula_map)
+            msg += " " + f.first;
+    }
+    throw std::invalid_argument(msg);
+}
+}
 #include "parser.hpp" // this is needed for symbol_type
 
 #include <sstream>
@@ -68,6 +91,10 @@ STLDriver::~STLDriver()
     {
         delete pair.second;
     }
+    for (auto &pair : function_map)
+    {
+        delete pair.second;
+    }
     worker.formula = nullptr; // FIXME: a better solution with smart pointers?
 }
 
@@ -86,6 +113,11 @@ STLDriver::STLDriver(const STLDriver &other) :
     {
         formula_map[pair.first] = pair.second->clone();
     }
+    // Deep copy of function_map
+    for (const auto &pair : other.function_map)
+    {
+        function_map[pair.first] = pair.second->clone();
+    }
     worker.data = &data;
 }
 
@@ -99,6 +131,12 @@ STLDriver &STLDriver::operator=(const STLDriver &other)
             delete pair.second;
         }
         formula_map.clear();
+        // Clean up existing function_map
+        for (auto &pair : function_map)
+        {
+            delete pair.second;
+        }
+        function_map.clear();
 
         trace_scanning = other.trace_scanning;
         trace_parsing = other.trace_parsing;
@@ -112,7 +150,13 @@ STLDriver &STLDriver::operator=(const STLDriver &other)
         {
             formula_map[pair.first] = pair.second->clone();
         }
-
+        
+        // Deep copy of function_map
+        for (const auto &pair : other.function_map)
+        {
+            function_map[pair.first] = pair.second->clone();
+        }
+        
         worker.data = &data;
     }
     return *this;
@@ -127,10 +171,12 @@ STLDriver::STLDriver(STLDriver &&other) noexcept :
     streamname(std::move(other.streamname)),
     worker(std::move(other.worker)),
     data(std::move(other.data)),
-    formula_map(std::move(other.formula_map))
+    formula_map(std::move(other.formula_map)),
+    function_map(std::move(other.function_map))
  
 {
     other.formula_map.clear();
+    other.function_map.clear();
 
     worker.data = &data;
     other.worker.data = nullptr;
@@ -145,6 +191,12 @@ STLDriver &STLDriver::operator=(STLDriver &&other) noexcept
         {
             delete pair.second;
         }
+        
+        // Clean up existing function_map
+        for (auto &pair : function_map)
+        {
+            delete pair.second;
+        }
 
         trace_scanning = other.trace_scanning;
         trace_parsing = other.trace_parsing;
@@ -153,8 +205,10 @@ STLDriver &STLDriver::operator=(STLDriver &&other) noexcept
         worker = std::move(other.worker);
         data = std::move(other.data);
         formula_map = std::move(other.formula_map);
+        function_map = std::move(other.function_map);
  
         other.formula_map.clear();
+        other.function_map.clear();
 
         worker.data = &data;
         other.worker.data = nullptr;
@@ -212,8 +266,16 @@ void STLDriver::clear() {
             formula->second = 0;
         }
     }
-
-    formula_map.clear();
+	formula_map.clear();
+    for (auto formula = function_map.begin(); formula != function_map.end(); formula++)
+    {
+        if (formula->second != 0)
+        {
+            delete formula->second;
+            formula->second = 0;
+        }
+    }
+    function_map.clear();
     // TODO : clear worker
 }
 
@@ -264,17 +326,17 @@ void STLDriver::set_interval(const string &itv, interval i)
     worker.set_interval(itv, i);
 }
 
-double STLDriver::get_rob(const string &phi_in, double t0 = 0.)
+double STLDriver::get_rob(const string &phi_in, double t0)
 {
-    if (formula_map.find(phi_in) == formula_map.end())
-    {
-        cout << "Formula " << phi_in << " not found in formula_map." << endl;
-        return 0.;
-    }
-    transducer *phi = formula_map[phi_in];
+    return get_rob(phi_in, t0, std::numeric_limits<double>::infinity());
+}
+
+double STLDriver::get_rob(const string &phi_in, double t0, double dt)
+{
+    transducer *phi = find_formula(formula_map, phi_in);
     
     worker.set_formula(phi);
-    return worker.get_rob(t0);        
+    return worker.get_rob(t0, dt);        
 }
 
 double STLDriver::get_rob(const string &phi_in)
@@ -283,31 +345,30 @@ double STLDriver::get_rob(const string &phi_in)
 }
 
 
-vector<double> STLDriver::get_online_rob(const string &phi_in, double t0 = 0.)
+vector<double> STLDriver::get_online_rob(const string &phi_in, double t0)
 {
-    if (formula_map.find(phi_in) == formula_map.end())
-    {
-        cout << "Formula " << phi_in << " not found in formula_map." << endl;
-        vector<double> out_rob;
-        return out_rob;
-    }
-    transducer *phi = formula_map[phi_in];
+    return get_online_rob(phi_in, t0, std::numeric_limits<double>::infinity());
+}
+
+vector<double> STLDriver::get_online_rob(const string &phi_in, double t0, double dt)
+{
+    transducer *phi = find_formula(formula_map, phi_in);
     worker.set_formula(phi);
-    return worker.get_online_rob(t0);
+    return worker.get_online_rob(t0, dt);
 }
 
 Signal STLDriver::get_rob_signal(const string &phi_in, double t_start, double t_end)
 {
+    return get_rob_signal(phi_in, t_start, t_end, std::numeric_limits<double>::infinity());
+}
 
-    if (formula_map.find(phi_in) == formula_map.end())
-    {
-        cout << "Formula " << phi_in << " not found in formula_map." << endl;
-        return Signal();
-    }
-    transducer *phi = formula_map[phi_in];
+Signal STLDriver::get_rob_signal(const string &phi_in, double t_start, double t_end, double dt)
+{
+
+    transducer *phi = find_formula(formula_map, phi_in);
     
     worker.set_formula(phi);
-    return worker.get_rob_signal(t_start, t_end);
+    return worker.get_rob_signal(t_start, t_end, dt);
 }
 
 Signal STLDriver::get_rob_signal(const string &phi_in)
@@ -322,15 +383,14 @@ Signal STLDriver::get_rob_signal(const string &phi_in, double t)
 
 Signal STLDriver::get_online_rob_signal(const string &phi_in, double t_start, double t_end)
 {
-    if (formula_map.find(phi_in) == formula_map.end())
-    {
-        cout << "Formula " << phi_in << " not found in formula_map." << endl;
-        return Signal();
-    }
-    transducer *phi = formula_map[phi_in];
+    return get_online_rob_signal(phi_in, t_start, t_end, std::numeric_limits<double>::infinity());
+}
 
+Signal STLDriver::get_online_rob_signal(const string &phi_in, double t_start, double t_end, double dt)
+{
+    transducer *phi = find_formula(formula_map, phi_in);
     worker.set_formula(phi);
-    return worker.get_online_rob_signal(t_start, t_end);
+    return worker.get_online_rob_signal(t_start, t_end, dt);
 }
 
 
@@ -338,27 +398,16 @@ Signal STLDriver::get_online_rob_signal(const string &phi_in, double t_start, do
 robustness_map_t STLRom::STLDriver::get_robustness_map(const string &phi_in)
 {
     robustness_map_t rob_map;
-    if (formula_map.find(phi_in) == formula_map.end())
-    {
-        cout << "Formula " << phi_in << " not found in formula_map." << endl;
-    } else {
-        transducer *phi = formula_map[phi_in];
-        phi->fill_robustness_map(rob_map, 0);
-    }
+    transducer *phi = find_formula(formula_map, phi_in);
+    phi->fill_robustness_map(rob_map, 0);
     return rob_map;
 }
 
 robustness_map_t STLRom::STLDriver::get_online_robustness_map(const string &phi_in)
 {
     robustness_map_t rob_map;
-    if (formula_map.find(phi_in) == formula_map.end())
-    {
-        cout << "Formula " << phi_in << " not found in formula_map." << endl;
-    } else {
-        transducer *phi = formula_map[phi_in];
-
-        phi->fill_online_robustness_map(rob_map, 0);
-    }
+    transducer *phi = find_formula(formula_map, phi_in);
+    phi->fill_online_robustness_map(rob_map, 0);
     return rob_map;
 }
 
@@ -380,36 +429,25 @@ vector<double> STLDriver::get_online_rob(const string &phi_in)
 STLMonitor STLDriver::get_monitor(const string &id) const
 {
     STLMonitor phi;
-    auto it = formula_map.find(id); // FYI was map<string,transducer*>::const_iterator it;
-
-    if (it != formula_map.end() && it->second != nullptr)
+    transducer *formula = find_formula(formula_map, id);
+    try
     {
-        if (it->second != nullptr)
-        {
-            try
-            {
-                phi.semantics = worker.semantics;
-                phi.owned_data = STLData(data);
-                phi.data = &phi.owned_data;
-                phi.formula = (it->second)->clone();
-                phi.param_map = worker.param_map;
-                phi.start_time = 0.;
-                phi.end_time = 0.;
-                phi.rob = 0.;
-                phi.lower_rob = -Signal::BigM;
-                phi.upper_rob = Signal::BigM;
-            }
-            catch (const std::exception &e)
-            {
-                std::cerr << "Error while cloning or setting up the formula: " << e.what() << std::endl;
-                // Handle the error appropriately, possibly by returning an empty or default-initialized STLMonitor
-                return STLMonitor();
-            }
-        }
+        phi.semantics = worker.semantics;
+        phi.owned_data = STLData(data);
+        phi.data = &phi.owned_data;
+        phi.formula = formula->clone();
+        phi.param_map = worker.param_map;
+        phi.start_time = 0.;
+        phi.end_time = 0.;
+        phi.rob = 0.;
+        phi.lower_rob = -Signal::BigM;
+        phi.upper_rob = Signal::BigM;
     }
-    else
+    catch (const std::exception &e)
     {
-        cout << "WARNING: Formula " << id << " undefined." << endl;
+        std::cerr << "Error while cloning or setting up the formula: " << e.what() << std::endl;
+        // Handle the error appropriately, possibly by returning an empty or default-initialized STLMonitor
+        return STLMonitor();
     }
 
     return phi;
@@ -619,6 +657,17 @@ void STLDriver::print(ostream &out) const
             out << formula->first << " := " << *(formula->second) << endl;
         }
     }
+    
+    if (!function_map.empty()) 
+    {
+        out << "\n# With functions:" << endl;
+        for (auto formula = function_map.begin(); formula != function_map.end(); formula++)
+        {
+            out << formula->first << ":= " << *(formula->second) << endl;
+        }
+    }
+
+    
     out << "\n# Data:" << endl;
     
     out << data << endl;

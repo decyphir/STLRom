@@ -1,4 +1,5 @@
 #include "robustness.h"
+#include "tools.h"
 #include <list>
 #include <algorithm>
 // needed sometimes when compiling under windows 
@@ -43,7 +44,8 @@ void Signal::compute_boolean(const Signal &y) {
 			// }		
 		}
 		else {
-			push_back(Sample(i->time, 0. , 0.));
+			// false is -Eps rather than 0, so that not() of it is positive
+			push_back(Sample(i->time, -Eps , 0.));
 			// cout << "pushing 0 at " << i->time << endl;
 			// if ((v<0.)&&(d>0.)) {
 			// 	double t_zero_cross = i->time-v/d;
@@ -55,7 +57,8 @@ void Signal::compute_boolean(const Signal &y) {
 		}
 	}
 	simplify();
-	if (!empty() && back().time == endTime) {
+	// drop a sample at endTime, unless it is the only one (point request [t, t])
+	if (size() > 1 && back().time == endTime) {
 		pop_back();
 	}
 }
@@ -69,6 +72,7 @@ void Signal::compute_left_time_rob(const Signal &y) {
 
 	Signal y_bool; 
 	y_bool.compute_boolean(y);
+	if (y_bool.size() <= 1) return; // no sign change: empty
 	
 	for (auto i = y_bool.begin(); i != y_bool.end(); i++) {
 		double v = i->value;
@@ -88,6 +92,7 @@ void Signal::compute_right_time_rob(const Signal &y) {
 	
 	Signal y_bool; 
 	y_bool.compute_boolean(y);
+	if (y_bool.size() <= 1) return; // no sign change: empty
 	
 	for (auto i = y_bool.begin(); i != y_bool.end(); i++) {
 	//for (auto i = y_bool.begin(); i != y_bool.end(); i++) {
@@ -95,19 +100,20 @@ void Signal::compute_right_time_rob(const Signal &y) {
 		double next_time;
 		auto next_i = std::next(i);
 		
-		if (next_i == y.end())
+		if (next_i == y_bool.end())
 			next_time = endTime;
 		else 
 			next_time = next_i->time;
 
+		// +-ZERO_POS keeps the sign where the piece ends (at endTime, the last piece
+		// would otherwise reach 0), as compute_left_time_rob does where a piece starts
 		if (v>0.) {
-			push_back(Sample(i->time, next_time - i->time, -1.));			
+			push_back(Sample(i->time, next_time - i->time + ZERO_POS, -1.));			
 		}
 		else {
-			push_back(Sample(i->time, i->time-next_time , 1.));
+			push_back(Sample(i->time, i->time - next_time + ZERO_NEG, 1.));
 		}		
 	}
-	// TODO check whether we need do something for the last element...
 }
 
 void Signal::compute_not(const Signal &y) {
@@ -124,18 +130,16 @@ void Signal::compute_and(const Signal &x, const Signal &y) {
 	clear_all();
 	if (x.empty() || y.empty())
 		return;
-	auto i = x.rbegin();
-	auto j = y.rbegin();
 
-	beginTime = fmax(x.beginTime, y.beginTime);
-	endTime = fmin(x.endTime, y.endTime);
+	merge_signals_with_op(*this, x, y, [](double a, double b){return fmin(a, b);}, [](double vL, double vR, double dL, double dR){
+		if (fabs(vL-vR) < ZERO_POS)
+			return fmin(dL, dR);
+		else if (vL > vR)
+			return dR;
+		else 
+			return dL;
+	}, true);
 
-	while ((i->time >= endTime) && i != x.rend()-1)
-		i++;
-	while ((j->time >= endTime) && j != y.rend()-1)
-		j++;
-
-	computePartialAnd(this, i, j, this->beginTime, this->endTime);
 	simplify();
 
 }
@@ -145,18 +149,16 @@ void Signal::compute_or(const Signal &x, const Signal &y) {
 	clear_all();
 	if (x.empty() || y.empty())
 		return;
-	Signal::const_reverse_iterator i = x.rbegin();
-	Signal::const_reverse_iterator j = y.rbegin();
 
-	beginTime = fmax(x.beginTime, y.beginTime);
-	endTime = fmin(x.endTime, y.endTime);
+	merge_signals_with_op(*this, x, y, [](double a, double b){return fmax(a, b);}, [](double vL, double vR, double dL, double dR){
+		if (fabs(vL-vR) < ZERO_POS)
+			return fmax(dL, dR);
+		else if (vL > vR)
+			return dL;
+		else 
+			return dR;
+	}, true);
 
-	while ((i->time >= endTime) && i != x.rend()-1)
-		i++;
-	while ((j->time >= endTime) && j != y.rend()-1)
-		j++;
-
-	computePartialOr(this, i, j, beginTime, endTime);
 	simplify();
 
 }
@@ -221,7 +223,7 @@ void Signal::compute_until(const Signal &x, const Signal &y) {
 	s = beginTime;
 	t = endTime;
 
-	while (i->time > s) {
+	while (i->time - s > ZERO_POS) {
 
 		computeSegmentUntil(this, *i, t, j, z_max);
 		z_max = front().value;
@@ -393,12 +395,15 @@ void Signal::compute_timed_until(const Signal& x , const Signal& y, double a, do
 	}
 
 
-	if(b > std::min(y1.endTime, y2.endTime))
+	// every window [t+a, t+b] reaches past the end of the data, from the first output time
+	// (y1.beginTime) on: the untimed until is then exact. Compare b with that length, not
+	// with the end time itself (which only works for signals starting at 0)
+	if(b > std::min(y1.endTime, y2.endTime) - y1.beginTime)
 	{
 		if (a==0)
 			yunt = computeUntil(&y1,&y2);
 		else
-			if (a > y1.endTime) {
+			if (a > y1.endTime - y1.beginTime) {
 				yunt = computeGlobally(&y1);
 			}
 			else
@@ -680,21 +685,29 @@ Signal * computeNot(Signal * y) {
 
 Signal * computeAnd(Signal * x, Signal * y) {
 
-	Signal::const_reverse_iterator i = x->rbegin();
-	Signal::const_reverse_iterator j = y->rbegin();
+#ifdef DEBUG__
+	cout << ">  computeAnd:                                 IN." << endl;
+	cout << "IN: x " << *x <<  endl;
+	cout << "IN: y " << *y <<  endl;
+#endif
 
-	Signal * z = new Signal();
+	Signal *z = new Signal();
 
-	z->beginTime = fmax(x->beginTime, y->beginTime);
-	z->endTime = fmin(x->endTime, y->endTime);
-
-	while (i->time >= z->endTime)
-		i++;
-	while (j->time >= z->endTime)
-		j++;
-
-	computePartialAnd(z, i, j, z->beginTime, z->endTime);
+	merge_signals_with_op(*z, *x, *y, [](double a, double b){return fmin(a, b);}, [](double vL, double vR, double dL, double dR){
+		if (fabs(vL-vR) < ZERO_POS)
+			return fmin(dL, dR);
+		else if (vL > vR)
+			return dR;
+		else 
+			return dL;
+		}, true);
+	
 	z->simplify();
+
+#ifdef DEBUG__
+	cout << "OUT: " << *z << endl;
+	cout << "<  computeAnd:                                 OUT." << endl;
+#endif
 
 	return z;
 }
@@ -703,43 +716,28 @@ Signal * computeOr(Signal * x, Signal * y) {
 
 #ifdef DEBUG__
 	cout << ">  computeOr:                                 IN." << endl;
-#endif
-
-	Signal::const_reverse_iterator i = x->rbegin();
-	Signal::const_reverse_iterator j = y->rbegin();
-
-#ifdef DEBUG__
 	cout << "IN: x " << *x <<  endl;
 	cout << "IN: y " << *y <<  endl;
 #endif
 
-	Signal * z = new Signal();
+	Signal *z = new Signal();
 
-	z->beginTime = fmax(x->beginTime, y->beginTime);
-	z->endTime = fmin(x->endTime, y->endTime);
-
-#ifdef DEBUG__
-	cout << "IN: z " << *z <<  endl;
-#endif
-
-
-	while (i->time >= z->endTime)
-		i++;
-	while (j->time >= z->endTime)
-		j++;
-
-
-#ifdef DEBUG__
-	cout << "Post................."<<  endl;
-#endif
-
-
-	computePartialOr(z, i, j, z->beginTime, z->endTime);
+	merge_signals_with_op(*z, *x, *y, [](double a, double b){return fmax(a, b);}, [](double vL, double vR, double dL, double dR){
+		if (fabs(vL-vR) < ZERO_POS)
+			return fmax(dL, dR);
+		else if (vL > vR)
+			return dL;
+		else 
+			return dR;
+		}, true);
+	
 	z->simplify();
 
 #ifdef DEBUG__
+	cout << "OUT: " << *z << endl;
 	cout << "<  computeOr:                                 OUT." << endl;
 #endif
+
 	return z;
 
 }
@@ -823,8 +821,7 @@ Signal * computeUntil(Signal * x, Signal * y) {
 	s = z->beginTime;
 	t = z->endTime;
 
-	while (i->time > s) {
-
+	while (i->time - s > ZERO_POS) {
 		computeSegmentUntil(z, *i, t, j, z_max);
 		z_max = z->front().value;
 
@@ -855,10 +852,16 @@ Signal * computeBoundedEventually(Signal * x, double a) {
 #endif
 
 	Signal *z, *z1, *z2, *z3;
-
+	
+	
+	// plateauMax givees max of discontinuity points between x[t] and x[t+a]
+	// eventually should take into account x[t] and x[t+a]
+	// hence ev[t] = max (x[t], max(plateauMax, x[t+a]))
+	// therefore the computeOrs
+	
 	z1 = plateauMax(x, a);
 	z2 = new Signal(*x);
-	z2->resize(x->beginTime + a, x->endTime + a, BOTTOM);
+	z2->resize(x->beginTime + a, x->endTime + a);
 	z2->shift(-a);
 
 	z3 = computeOr(z2, z1);
@@ -889,7 +892,7 @@ Signal * computeBoundedGlobally(Signal * x, double a) {
 
 	z2 = new Signal(*x);
 	//cout << *z2 << endl;
-	z2->resize(x->beginTime + a, x->endTime + a, TOP);
+	z2->resize(x->beginTime + a, x->endTime + a);
 	z2->shift(-a);
 
 	//cout << *z1 << endl;
@@ -946,7 +949,7 @@ void computeSegmentAnd(Signal * z, const Sample & i, double t,
 	double s = j->time;
 
 	// for every sample *j in (i.time, t)
-	while (s > i.time) {
+	while (s - i.time > ZERO_POS) {
 		if (i.valueAt(t) < j->valueAt(t)) {
 			if (i.valueAt(s) > j->value) {
 				t = i.timeIntersect(*j);
@@ -1030,7 +1033,7 @@ void computeSegmentAnd(Signal * z, const Sample & i, double t,
 void computePartialAnd(Signal * z, Signal::const_reverse_iterator & i,
 		Signal::const_reverse_iterator & j, double s, double t) {
 
-	while (i->time > s) {
+	while (i->time - s > ZERO_POS) {
 		computeSegmentAnd(z, *i, t, j);
 		if (j->time == i->time)
 			j++;
@@ -1057,7 +1060,7 @@ void computeSegmentOr(Signal * z, const Sample & i, double t,
 	double s = j->time;
 
 	// for every sample *j in (i.time, t)
-	while (s > i.time) {
+	while (s - i.time > ZERO_POS) {
 		if (i.valueAt(t) > j->valueAt(t)) {
 			if (i.valueAt(s) < j->value) {
 				t = i.timeIntersect(*j);
@@ -1146,7 +1149,7 @@ void computePartialOr(Signal * z, Signal::const_reverse_iterator & i,
 #endif
 
 
-	while (i->time > s) {
+	while (i->time - s > ZERO_POS) {
 		computeSegmentOr(z, *i, t, j);
 		if (j->time == i->time)
 			j++;
@@ -1174,7 +1177,7 @@ void computePartialOr(Signal * z, Signal::const_reverse_iterator & i,
 void computePartialEventually(Signal* z, Signal::const_reverse_iterator & i, double s, double t) {
 	bool continued = false;
 	double z_max = BOTTOM;
-	while (i->time > s) {
+	while (i->time - s > ZERO_POS) {
 		if (i->derivative >= 0) {
 			if (z_max < i->valueAt(t)) {
 				if (continued) {
@@ -1225,7 +1228,7 @@ void computePartialEventually(Signal* z, Signal::const_reverse_iterator & i, dou
 	} else if (z_max >= i->valueAt(s)) {
 		z->push_front(Sample(s, z_max, 0));
 	} else {
-		z->push_front(Sample(s + (z_max - i->value) / i->derivative, z_max, 0)); //time at which y reaches value next_z
+		z->push_front(Sample(i->time + (z_max - i->value) / i->derivative, z_max, 0)); //time at which y reaches value next_z (i may start before s)
 		z->push_front(Sample(s, i->valueAt(s), i->derivative));
 	}
 
@@ -1288,7 +1291,6 @@ Signal * plateauMax(Signal * x, double a) {
  	#endif
 	bool new_candidate = true, end_candidate = true;
 	double t, v;
-	Signal::const_reverse_iterator j;
 	Sequence M; //sorted in ascending times from front to back
 	Sequence y; //maximum of x(t) and x(t-) at discontinuity points of x
 	Sequence::iterator i;
@@ -1299,13 +1301,20 @@ Signal * plateauMax(Signal * x, double a) {
 
 	//PRECOMPUTATION: list the local maximums of x
 	t = x->endTime;
-	v = BOTTOM;
-	for (j = x->rbegin(); j != x->rend(); j++) {
+
+	Signal::const_reverse_iterator j = x->rbegin();
+	if (j!= x->rend() && j->time == x->endTime) {
+		v = j->value;
+		j++;
+	} else {
+		v = BOTTOM;
+	}
+
+	for (; j != x->rend(); j++) {
 		y.push_front(Point(t, fmax(v, j->valueAt(t))));
 		t = j->time;
 		v = j->value;
 	}
-	y.push_front(Point(x->front().time, x->front().value));
 
 	#ifdef DEBUG___
 	cout << "y: " << y << endl;
@@ -1313,13 +1322,13 @@ Signal * plateauMax(Signal * x, double a) {
 
 	//INIT: read values in [0, a)
 	i = y.begin();
-
-	while (i->time < x->beginTime + a) {
+	// a sample within rounding of beginTime + a is the window's end (a single-time request
+	// gives a signal exactly a long, and beginTime + a can round just past its last sample)
+	const double t_window = x->beginTime + a;
+	while (i != y.end() && i->time < t_window - ZERO_POS) {
 		while (!M.empty() && i->value >= M.back().value) {
 			M.pop_back();
 		}
-		//    cout << "i->time:" << i->time << " i->value:" << i->value << endl;
-
 		M.push_back(*i);
 		i++;
 	}
@@ -1328,10 +1337,7 @@ Signal * plateauMax(Signal * x, double a) {
 	cout << "M:" << M << endl;
 	#endif
 	
-	if (i->time == x->beginTime + a)
-		new_candidate = true;
-	else
-		new_candidate = false;
+	new_candidate = (i != y.end() && fabs(i->time - t_window) < ZERO_POS);
 
 	end_candidate = false;
 	t = x->beginTime;
@@ -1384,15 +1390,9 @@ Signal * plateauMax(Signal * x, double a) {
 			#endif
 			z->push_back(Sample(t, BOTTOM, 0));
 		}
-           //next best candidate
         else {
-			//if ((!z->empty())&& (z->back().time==t)) 
-				 //t = M.front().time;
-			//	 z->push_back(Sample(M.front().time, M.front().value, 0));
-			//else 
-				z->push_back(Sample(t, M.front().value, 0));
+			z->push_back(Sample(t, M.front().value, 0));
 		}
-		//cout << "z: " << *z << endl;
 		//NEXT EVENT DETECTION
 	   	#ifdef DEBUG___
 		   cout << "NEXT EVENT DETECTION" << endl;
@@ -1400,7 +1400,7 @@ Signal * plateauMax(Signal * x, double a) {
 		if (!M.empty()) {
 
 			if (i != y.end()) {
-				if (i->time - a == M.front().time) {
+				if (fabs((i->time - a) - M.front().time) < ZERO_POS) {
 					#ifdef DEBUG___
 					cout << "M not empty and M.front+a == i->time" << endl << "=> new & end" << endl; 
 					#endif
@@ -1450,7 +1450,7 @@ Signal * plateauMax(Signal * x, double a) {
 		cont = (new_candidate||end_candidate);
 	}
 
-    if(z->back().time==z->endTime) z->pop_back(); // from Breach ...
+    if(fabs(z->back().time - z->endTime) < ZERO_POS) z->pop_back(); // from Breach ...
 
 #ifdef DEBUG___
 		cout << "OUT:" <<  *z  << endl; 
@@ -1465,7 +1465,6 @@ Signal * plateauMax(Signal * x, double a) {
 Signal * plateauMin(Signal * x, double a) {
 	bool new_candidate, end_candidate;
 	double t, v;
-	Signal::const_reverse_iterator j;
 	Sequence M; //sorted in ascending times from front to back
 	Sequence y; //minimum of x(t) and x(t-) at discontinuity points of x
 	Sequence::iterator i;
@@ -1476,33 +1475,37 @@ Signal * plateauMin(Signal * x, double a) {
 
 	//PRECOMPUTATION: list the local minimums of x
 	t = x->endTime;
-	v = TOP;
-	for (j = x->rbegin(); j != x->rend(); j++) {
+	Signal::const_reverse_iterator j = x->rbegin();
+	if (j!= x->rend() && j->time == x->endTime) {
+		v = j->value;
+		j++;
+	} else {
+		v = TOP;
+	}
+
+	for (; j != x->rend(); j++) {
 		y.push_front(Point(t, fmin(v, j->valueAt(t))));
 		t = j->time;
 		v = j->value;
 	}
-	y.push_front(Point(x->front().time, x->front().value));
 
 	//INIT: read values in [0, a)
 	i = y.begin();
-	while (i->time < x->beginTime + a) {
+	// a sample within rounding of beginTime + a is the window's end (a single-time request
+	// gives a signal exactly a long, and beginTime + a can round just past its last sample)
+	const double t_window = x->beginTime + a;
+	while (i != y.end() && i->time < t_window - ZERO_POS) {
 		while (!M.empty() && i->value <= M.back().value) {
 			M.pop_back();
 		}
 		M.push_back(*i);
 		i++;
 	}
-	if (i->time == x->beginTime + a)
-		new_candidate = true;
-	else
-		new_candidate = false;
+
+	new_candidate = (i != y.end() && fabs(i->time - t_window) < ZERO_POS);
 
 	end_candidate = false;
 	t = x->beginTime;
-
-	// push first element in M
-	//z->push_back(Sample(t, M.front().value, 0));
 
 	//STEP
 	bool cont = true;
@@ -1531,26 +1534,18 @@ Signal * plateauMin(Signal * x, double a) {
 		}
 
 		//OUTPUT OF NEW MINIMUM
-		//no candidate
-        if (M.empty()) {
+        if (M.empty()) { // no candidate
              z->push_back(Sample(t, TOP, 0)); //  => Why ? otherwise crashes :)
          }
-
         else //next best candidate
-            {
-		 	// To Be double checked
-            //if ((!z->empty())&& (z->back().time==t)) 
-			//	 z->push_back(Sample(M.front().time, M.front().value, 0));
-			//else 
-				z->push_back(Sample(t, M.front().value, 0));
-
-			
-			}
+        {
+				z->push_back(Sample(t, M.front().value, 0));		
+		}
 
 		//NEXT EVENT DETECTION
 		if (!M.empty()) {
 			if (i != y.end()) {
-				if (i->time - a == M.front().time) {
+				if (fabs(i->time - a - M.front().time) < ZERO_POS) {
 					t = M.front().time;
 					new_candidate = true;
 					end_candidate = true;
@@ -1582,7 +1577,7 @@ Signal * plateauMin(Signal * x, double a) {
 		cont = (new_candidate || end_candidate);
 	}
 
-    if(z->back().time==z->endTime) z->pop_back();
+    if(fabs(z->back().time - z->endTime) < ZERO_POS) z->pop_back();
 
 	return z;
 }

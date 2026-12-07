@@ -44,6 +44,7 @@
 {
     #include <iostream>
     #include <string>
+    #include <sstream>
     #include <vector>
     #include <stdint.h>
     #include "transducer.h"
@@ -116,6 +117,9 @@
 %token                 IMPLIES         "=>"
 %token                 PARAM_EQ        "="
 %token                 BOX             "alw"
+%token                 HIST            "hist"
+%token                 ONCE            "once"
+%token                 SINCE           "since"
 %token                 DIAMOND         "ev"
 %token                 UNTIL           "until"
 %token                 TIME            "time"
@@ -127,6 +131,10 @@
 %token                 MINUS           "-"
 %token                 MULT            "*"
 %token                 ABS             "abs"
+%token                 SAT             "sat"
+%token                 LTR             "ltr"
+%token                 RTR             "rtr"
+%token                 RHO             "rho"
 %token                 PARAM_DECL      "param_decl"
 %token                 INTERVAL_DECL   "interval_decl"
 %token                 SIGNAL_DECL     "signal_decl"
@@ -134,6 +142,7 @@
 %token                 LE              "<="
 %token                 GE              ">="
 %token                 IN              "in"
+%token                 INV             "inv"
 
 %token                 CONSTANT_IDENTIFIER "constant_identifier"
 
@@ -144,6 +153,7 @@
 %token <std::string>   CONSTANT        "constant"
 %token <std::string>   PARAM_ID        "param_id"
 %token <std::string>   PHI_ID          "phi_id"
+%token <std::string>   FUNC_ID          "func_id"
 %token <std::string>   NEW_ID          "new_id"
 %token <std::string>   SIGNAL_ID       "signal_id"
 %token <std::string>   STL_TEST_ID     "stl_test_id"
@@ -162,13 +172,14 @@
 
 
 
-%type <STLRom::transducer*> signal stl_atom
-%type <STLRom::transducer*> signal_expr signal_atom signal_addexpr signal_multexpr signal_unaryexpr
+%type <STLRom::transducer*> signal formula_signal stl_atom
+%type <STLRom::transducer*> signal_expr signal_atom signal_addexpr signal_multexpr signal_unaryoperand signal_unaryexpr
 %type <STLRom::transducer*> constant_signal
 %type <STLRom::transducer*> stl_formula
 %type <STLRom::interval*>   interval
 %type <std::string>         op op_eq
 %type <std::string>         constant
+%type <std::string>         shift_expr
 /* %type <bool>           boolean */
 /* %type <std::map<string,double>*>  local_param_assignements local_param_assignement_list local_param_assignement */
 
@@ -191,14 +202,33 @@ constant_signal : constant
             $$->signal_map = driver.data.signal_map;
         }
 
-signal: SIGNAL_ID LINT TIME RINT
+// the shift as written: "c" or "-c", c a number or a parameter (read later, so set_param works)
+shift_expr : 
+        { $$ = ""; }
+        | PLUS constant
         {
-            $$ = new signal_transducer($1);
+            $$ = $2;
+        }
+        | MINUS constant
+        {
+            $$ = "-" + $2;
+        };
 
-            $$->trace_data_ptr = &driver.data.data_vector;
-            $$->signal_map = driver.data.signal_map;
+signal: SIGNAL_ID LINT TIME shift_expr RINT
+        {
+            transducer *ref = new signal_transducer($1);
 
+            ref->trace_data_ptr = &driver.data.data_vector;
+            ref->signal_map = driver.data.signal_map;
 
+            if ($4.empty()) {
+                $$ = ref;
+            } else {
+                $$ = new shifted_transducer(ref, $1, $4);
+
+                $$->trace_data_ptr = &driver.data.data_vector;
+                $$->signal_map = driver.data.signal_map;
+            }
             // WARNING TODO:
             // this will never be called because if signal is not defined,
             // scanner will not return SIGNAL_ID token but rather a NEW_ID token
@@ -216,20 +246,91 @@ signal: SIGNAL_ID LINT TIME RINT
             //}
         }
 
+formula_signal: PHI_ID LINT TIME shift_expr RINT
+        {
+            auto formula_it = driver.formula_map.find($1);
+
+
+            if (formula_it == driver.formula_map.end()) {
+                cout << "Parsing error: unknown identifier " << $1 << endl;
+                $$ = nullptr;
+                YYERROR;
+            }
+
+            else {
+                transducer * clone = formula_it->second->clone();
+                transducer * base = new formula_signal_transducer(clone, $1, false);
+
+                base->trace_data_ptr = &driver.data.data_vector;
+                base->signal_map = driver.data.signal_map;
+
+                if ($4.empty()) {
+                    $$ = base;
+                } else {
+                    $$ = new shifted_transducer(base, $1, $4);
+
+                    $$->trace_data_ptr = &driver.data.data_vector;
+                    $$->signal_map = driver.data.signal_map;
+                } 
+            }
+
+        };
+        | FUNC_ID LINT TIME shift_expr RINT
+        {
+            auto formula_it = driver.function_map.find($1);
+
+
+            if (formula_it == driver.function_map.end()) {
+                cout << "Parsing error: unknown identifier " << $1 << endl;
+                $$ = nullptr;
+                YYERROR;
+            }
+
+            else {
+                transducer * clone = formula_it->second->clone();
+                transducer * base = new formula_signal_transducer(clone, $1, false);
+                base->trace_data_ptr = &driver.data.data_vector;
+                base->signal_map = driver.data.signal_map;
+                if ($4.empty()) {
+                    $$ = base;
+                } else {
+                    $$ = new shifted_transducer(base, $1, $4);
+
+                    $$->trace_data_ptr = &driver.data.data_vector;
+                    $$->signal_map = driver.data.signal_map;
+                } 
+            }
+
+        };
+
 signal_atom : signal
         {
             $$ = $1;
         }
+        ;
+        | formula_signal
+        {
+            $$ = $1;
+        }
+        ;
         | constant_signal
         {
             $$ = $1;
         }
+        ;
+        | TIME
+        {
+            $$ = new time_transducer();
+            $$->trace_data_ptr = &driver.data.data_vector;
+            $$->signal_map = driver.data.signal_map;
+        }
+        ;
         | LPAREN signal_expr RPAREN
         {
 	       $$ = $2;
 	    }
 
-signal_unaryexpr : signal_atom
+signal_unaryoperand : signal_atom
         {
 	      $$ = $1;
 	    }
@@ -239,13 +340,30 @@ signal_unaryexpr : signal_atom
             $$->trace_data_ptr = &driver.data.data_vector;
             $$->signal_map = driver.data.signal_map;
         }
-        | MINUS signal_unaryexpr %prec UNARY_OPERATOR /* unary operators only work with abs, constants, and parenthesized stuff, so not signal_expr */
+        | INV LPAREN signal_expr RPAREN
         {
-            $$ = new unary_minus_transducer($2);
+            $$ = new past_transducer($3);
+
             $$->trace_data_ptr = &driver.data.data_vector;
             $$->signal_map = driver.data.signal_map;
         }
-        | PLUS signal_unaryexpr %prec UNARY_OPERATOR
+
+signal_unaryexpr : signal_unaryoperand
+        {
+            $$ = $1;
+        }
+        | MINUS signal_unaryoperand %prec UNARY_OPERATOR /* unary operators only work with abs, constants, and parenthesized stuff, so not signal_expr */
+        {
+            if (unary_minus_transducer * operand = dynamic_cast<unary_minus_transducer*> ($2)) {
+                // if we have double minus, remove the minuses for efficiency
+                $$ = operand->child;
+            } else {
+            $$ = new unary_minus_transducer($2);
+            $$->trace_data_ptr = &driver.data.data_vector;
+            $$->signal_map = driver.data.signal_map;
+            }
+        }
+        | PLUS signal_unaryoperand %prec UNARY_OPERATOR
         {
             $$ = $2;
         }
@@ -349,6 +467,37 @@ stl_formula :
              {
                  $$ = $1;
              }
+             | SAT LPAREN stl_formula RPAREN
+             {
+                 $$ = new semantics_transducer($3, Semantics::BOOLEAN);
+                 $$->trace_data_ptr = &driver.data.data_vector;
+                 $$->signal_map = driver.data.signal_map;
+             }
+             | LTR LPAREN stl_formula RPAREN
+             {
+                 $$ = new semantics_transducer($3, Semantics::LEFT_TIME);
+                 $$->trace_data_ptr = &driver.data.data_vector;
+                 $$->signal_map = driver.data.signal_map;
+             }
+             | RTR LPAREN stl_formula RPAREN
+             {
+                 $$ = new semantics_transducer($3, Semantics::RIGHT_TIME);
+                 $$->trace_data_ptr = &driver.data.data_vector;
+                 $$->signal_map = driver.data.signal_map;
+             }
+             | RHO LPAREN stl_formula RPAREN
+             {
+                 $$ = new semantics_transducer($3, Semantics::SPACE);
+                 $$->trace_data_ptr = &driver.data.data_vector;
+                 $$->signal_map = driver.data.signal_map;
+             }
+             | INV LPAREN stl_formula RPAREN %prec INV
+            {
+                $$ = new past_transducer($3);
+
+                $$->trace_data_ptr = &driver.data.data_vector;
+                $$->signal_map = driver.data.signal_map;
+            }
              | NOT stl_formula %prec NOT
              {
                  $$ = new not_transducer($2);
@@ -389,9 +538,32 @@ stl_formula :
                  $$->signal_map = driver.data.signal_map;
 
              }
+             | HIST interval stl_formula %prec HIST
+             {
+
+                $$ = new hist_transducer($2, $3);
+                $$->trace_data_ptr = &driver.data.data_vector;
+                $$->signal_map = driver.data.signal_map;
+
+
+             }
+             | ONCE interval stl_formula %prec ONCE
+             {
+                $$ = new once_transducer($2, $3);
+                $$->trace_data_ptr = &driver.data.data_vector;
+                $$->signal_map = driver.data.signal_map;
+
+             }
              | stl_formula UNTIL interval stl_formula %prec UNTIL
              {
                 $$ = new until_transducer($1, $3, $4);
+                $$->trace_data_ptr = &driver.data.data_vector;
+                $$->signal_map = driver.data.signal_map;
+
+             }
+             | stl_formula SINCE interval stl_formula %prec SINCE
+             {
+                $$ = new since_transducer($1, $3, $4);
                 $$->trace_data_ptr = &driver.data.data_vector;
                 $$->signal_map = driver.data.signal_map;
 
@@ -422,6 +594,12 @@ assignement : NEW_ID ASSIGN stl_formula
                 driver.formula_map[$1] = $3;
                 if (driver.verbose_parser)
                     cout << CYAN << "Defined formula " << $1 << " = " << *$3 << RESET << endl;
+            }
+            | NEW_ID ASSIGN signal_expr
+            {
+                driver.function_map[$1] = $3;
+                if (driver.verbose_parser)
+                    cout << CYAN << "Defined function " << $1 << " = " << *$3 << RESET << endl;
             }
 
 /* trace_env: TEST NEW_ID ':' STRING
