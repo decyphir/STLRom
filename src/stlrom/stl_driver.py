@@ -9,7 +9,8 @@ from .signal import plot
 if TYPE_CHECKING:
     import matplotlib.axes
 
-__all__ = ["Signal", "plot", "get_signal_idx", "get_signame_from_idx", "get_signal", "plot_signal", "plot_signals"]
+__all__ = ["Signal", "plot", "get_signal_idx", "get_signame_from_idx", "get_signal", "plot_signal", "plot_signals",
+           "add_bounds", "plot_rob", "plot_online_rob", "plot_sat"]
 
 
 def get_signal_idx(self, sig: str) -> int:
@@ -24,7 +25,10 @@ def get_signal(self, sig: Union[str, int]) -> Signal:
     """A copy of one data signal, by name or index."""
     return self.data.get_signal(sig)
 
-def add_bounds(self, sample): # sample = [t, [sig1_lb, sig1_ub], [sig2_lb, sig2_ub], ...]
+def add_bounds(self, sample: List[Union[float, List[float]]]) -> None:
+    """Add a sample at time t defined by lower bound (lb) and upper bound (ub) for each signal,
+    with sample = [t, [sig1_lb, sig1_ub], [sig2_lb, sig2_ub], ...].
+    """
     t, sigs = sample[0], sample[1:]
     self.add_lower_bound([t] + [s[0] for s in sigs])
     self.add_upper_bound([t] + [s[1] for s in sigs])

@@ -1,4 +1,5 @@
 #include <iostream>
+#include <pybind11/cast.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <cstdio>
@@ -277,18 +278,48 @@ PYBIND11_MODULE(_stlrom, m) {
 			"Index of a signal, or -1 if there is no signal with this name.")
 		.def("get_signame_from_idx", (string (STLRom::STLData::*)(int) const) &STLRom::STLData::get_signame_from_idx, py::arg("index"),
 			"Name of the signal at this index.")
+		.def("add_lower_bound", (void (STLRom::STLData::*)(vector<double>)) &STLRom::STLData::add_lower_bound, py::arg("sample"),
+			DOC_ADD_LOWER_BOUND)
+		.def("add_upper_bound", (void (STLRom::STLData::*)(vector<double>)) &STLRom::STLData::add_upper_bound, py::arg("sample"),
+			DOC_ADD_UPPER_BOUND)
 		.def("add_sample", (void (STLRom::STLData::*)(vector<double>, bool)) &STLRom::STLData::add_sample,
 			py::arg("sample"), py::arg("interp") = true, DOC_ADD_SAMPLE)
+		.def("add_lower_bound", (void (STLRom::STLData::*)(vector<double>, bool)) &STLRom::STLData::add_lower_bound,
+			py::arg("sample"), py::arg("interp") = true, DOC_ADD_LOWER_BOUND)
+		.def("add_upper_bound", (void (STLRom::STLData::*)(vector<double>, bool)) &STLRom::STLData::add_upper_bound,
+			py::arg("sample"), py::arg("interp") = true, DOC_ADD_UPPER_BOUND)
 		.def("add_signal_sample", (void (STLRom::STLData::*)(string, double, double)) &STLRom::STLData::add_signal_sample,
 			py::arg("name"), py::arg("t"), py::arg("v"),
 			"Append a sample to one signal only. Unknown names are ignored.")
+		.def("add_signal_lower_bound", (void (STLRom::STLData::*)(string, double, double)) &STLRom::STLData::add_signal_lower_bound,
+			py::arg("name"), py::arg("t"), py::arg("v"),
+			"Append a sample to lower bound signal. Unknown signal names are ignored.")
+		.def("add_signal_upper_bound", (void (STLRom::STLData::*)(string, double, double)) &STLRom::STLData::add_signal_upper_bound,
+			py::arg("name"), py::arg("t"), py::arg("v"),
+			"Append a sample to upper bound signal. Unknown signal names are ignored.")
 		.def("add_signal_sample", (void (STLRom::STLData::*)(string, double, double, double)) &STLRom::STLData::add_signal_sample,
 			py::arg("name"), py::arg("t"), py::arg("v"), py::arg("slope"),
 			"Append a sample with an explicit slope to one signal only. Unknown names are ignored.")
+		.def("add_signal_lower_bound", (void (STLRom::STLData::*)(string, double, double, double)) &STLRom::STLData::add_signal_lower_bound,
+			py::arg("name"), py::arg("t"), py::arg("v"), py::arg("slope"),
+			"Append a sample to lower bound signal with an explicit slope. Unknown signal names are ignored.")
+		.def("add_signal_upper_bound", (void (STLRom::STLData::*)(string, double, double, double)) &STLRom::STLData::add_signal_upper_bound,
+			py::arg("name"), py::arg("t"), py::arg("v"), py::arg("slope"),
+			"Append a sample to upper bound signal with an explicit slope. Unknown signal names are ignored.")
 		.def("add_signal_sample", (void (STLRom::STLData::*)(string, double, double, double, bool)) &STLRom::STLData::add_signal_sample,
 			py::arg("name"), py::arg("t"), py::arg("v"), py::arg("slope"), py::arg("interp"),
 			"Append a sample to one signal only; interp=True joins it to the previous one by a line.\n"
 			"Unknown names are ignored.")
+		.def("add_signal_lower_bound", (void (STLRom::STLData::*)(string, double, double, double, bool)) &STLRom::STLData::add_signal_lower_bound,
+			py::arg("name"), py::arg("t"), py::arg("v"), py::arg("slope"), py::arg("interp"),
+			"Append a sample to lower bound signal; interp=True joins it to the previous one by a line.\n"
+			"Unknown signal names are ignored.")
+		.def("add_signal_upper_bound", (void (STLRom::STLData::*)(string, double, double, double, bool)) &STLRom::STLData::add_signal_upper_bound,
+			py::arg("name"), py::arg("t"), py::arg("v"), py::arg("slope"), py::arg("interp"),
+			"Append a sample to upper bound signal; interp=True joins it to the previous one by a line.\n"
+			"Unknown signal names are ignored.")
+		.def("inflate_signal", &STLRom::STLData::inflate_signal, py::arg("name"), py::arg("r"),
+			"Set lower and upper signal at a distance r from the crisp signal (erase every previous data in boundary signals).")
 		.def_readwrite("data_vector", &STLRom::STLData::data_vector, "The signals, in index order.")
 		.def_readwrite("signal_map", &STLRom::STLData::signal_map, "{signal name: index}.")
 		;

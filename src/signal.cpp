@@ -105,7 +105,7 @@ namespace STLRom {
 
 	Signal::Signal(double T, interval itv, int n) : Signal(T, itv.mid(), itv, n) {}
 
-	Signal::Signal(const std::deque<Sample> &samples) {
+	Signal::Signal(const std::deque<Sample> &samples, double end_time) {
         int n = samples.size();
 
         if (n == 0) {
@@ -115,7 +115,7 @@ namespace STLRom {
         }
         
         beginTime=samples[0].time;
-        endTime = samples[n - 1].time;
+        endTime = fmax(end_time, samples[n - 1].time);
 
         if (n == 1)
             push_back(Sample(samples[0].time, bigM_clamping(samples[0].value), samples[0].derivative));

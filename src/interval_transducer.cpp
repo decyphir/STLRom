@@ -19,8 +19,7 @@ namespace STLRom {
         cout << "z : " << z << endl;
     #endif
 
-        Signal z_low(z.lower_signal);
-        z_low.clear();
+        Signal z_low(z.lower_signal, z.endTime);
 
         double from = fmax(valid_start, start_time), to = fmin(valid_end, end_time);
         if (from > to)
@@ -56,8 +55,7 @@ namespace STLRom {
         if (z.empty()) // is it the best test ?
             compute_robustness();
 
-        Signal z_up(z.upper_signal);
-        z_up.clear();
+        Signal z_up(z.upper_signal, z.endTime);
 
         double from = fmax(valid_start, start_time), to = fmin(valid_end, end_time);
         if (from > to)
@@ -96,28 +94,22 @@ namespace STLRom {
             case STLRom::comparator::LESSTHAN:
                 childL->compute_upper_rob();
                 childR->compute_lower_rob();
-                childL_up = Signal(childL->z.upper_signal);
-                childL_up.endTime = childL->end_time;
-                childR_low = Signal(childR->z.lower_signal);
-                childR_low.endTime = childR->end_time;
+                childL_up = Signal(childL->z.upper_signal, childL->end_time);
+                childR_low = Signal(childR->z.lower_signal, childR->end_time);
                 compute_robustness(childL_up, childR_low, comp, &z_low);
                 break;
             case STLRom::comparator::GREATERTHAN:
                 childL->compute_lower_rob();
                 childR->compute_upper_rob();
-                childL_low = Signal(childL->z.lower_signal);
-                childL_low.endTime = childL->end_time;
-                childR_up = Signal(childR->z.upper_signal);
-                childR_up.endTime = childR->end_time;
+                childL_low = Signal(childL->z.lower_signal, childL->end_time);
+                childR_up = Signal(childR->z.upper_signal, childR->end_time);
                 compute_robustness(childL_low, childR_up, comp, &z_low);
                 break;
             case STLRom::comparator::EQUAL: // TODO what should we do?
                 childL->compute_lower_rob();
                 childR->compute_lower_rob();
-                childL_low = Signal(childL->z.lower_signal);
-                childL_low.endTime = childL->end_time;
-                childR_low = Signal(childR->z.lower_signal);
-                childR_low.endTime = childR->end_time;
+                childL_low = Signal(childL->z.lower_signal, childL->end_time);
+                childR_low = Signal(childR->z.lower_signal, childR->end_time);
                 compute_robustness(childL_low, childR_low, comp, &z_low);
                 break;
             case STLRom::comparator::IN:
@@ -126,14 +118,10 @@ namespace STLRom {
                 childL->compute_upper_rob();
                 childR->compute_lower_rob();
                 childR->compute_upper_rob();
-                childL_low = Signal(childL->z.lower_signal);
-                childL_low.endTime = childL->end_time;
-                childL_up = Signal(childL->z.upper_signal);
-                childL_up.endTime = childL->end_time;
-                childR_low = Signal(childR->z.lower_signal);
-                childR_low.endTime = childR->end_time;
-                childR_up = Signal(childR->z.upper_signal);
-                childR_up.endTime = childR->end_time;
+                childL_low = Signal(childL->z.lower_signal, childL->end_time);
+                childL_up = Signal(childL->z.upper_signal, childL->end_time);
+                childR_low = Signal(childR->z.lower_signal, childR->end_time);
+                childR_up = Signal(childR->z.upper_signal, childR->end_time);
 
                 Signal z_lt, z_gt, z_or;
                 compute_robustness(childL_low, childR_low, comparator::LESSTHAN, &z_lt);
@@ -402,7 +390,7 @@ namespace STLRom {
 
         child->compute_lower_rob();
         Signal z_low;
-        Signal child_low(child->z.lower_signal);
+        Signal child_low(child->z.lower_signal, child->z.endTime);
 
         // Maybe there was/is a good reason for, feels like I'll regret it        
 //      if (child_low.endTime < I->begin) {
@@ -443,7 +431,7 @@ namespace STLRom {
 
         child->compute_upper_rob();
         Signal z_up;
-        Signal child_up(child->z.upper_signal);
+        Signal child_up(child->z.upper_signal, child->z.endTime);
     
 //        if (child_up.endTime < a) {
 //            z_up.appendSample(start_time, TOP); 
@@ -745,10 +733,10 @@ namespace STLRom {
         if (childL->compute_lower_rob()==BOTTOM) return BOTTOM;
         if (childR->compute_lower_rob()==BOTTOM) return BOTTOM;
         Signal z_low;
-        Signal childL_low(childL->z.lower_signal);
-        Signal childR_low(childR->z.lower_signal);
+        Signal childL_low(childL->z.lower_signal, childL->z.endTime);
+        Signal childR_low(childR->z.lower_signal, childR->z.endTime);
 
-        z_low.compute_timed_until(childL_low,childR_low, a, b);
+        z_low.compute_timed_until(childL_low, childR_low, a, b);
         // patch for deprecated robustness funcs that erase lower and upper signal (TODO?)
         z_low.lower_signal.push_back(Sample(start_time, -Signal::get_BigM(), 0));
         z_low.upper_signal.push_back(Sample(start_time, Signal::get_BigM(), 0));
@@ -771,8 +759,8 @@ namespace STLRom {
         if (childL->compute_upper_rob()==TOP) return TOP;
         if (childR->compute_upper_rob()==TOP) return TOP;
         Signal z_up;
-        Signal childL_up(childL->z.upper_signal);
-        Signal childR_up(childR->z.upper_signal);
+        Signal childL_up(childL->z.upper_signal, childL->z.endTime);
+        Signal childR_up(childR->z.upper_signal, childR->z.endTime);
 
         z_up.compute_timed_until(childL_up,childR_up, a, b);
         // patch for deprecated robustness funcs that erase lower and upper signal (TODO?)

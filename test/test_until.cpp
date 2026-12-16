@@ -43,9 +43,7 @@ int main(int argc, char** argv) {
     v = {5, 5, -1.3};        
     stl_driver.add_sample(v);
     
-    vector<double> robs, robs2;
-    
-    robs = stl_driver.get_online_rob("phi_until2");
+    vector<double> robs = stl_driver.get_online_rob("phi_until2");
     cout << robs[0] << " " << robs[1] << " " << robs[2] << endl;
     
     return 0;

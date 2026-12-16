@@ -303,10 +303,8 @@ namespace STLRom {
             // x IN [a,b] <=> not ( x < a OR x > b )
             childR->compute_lower_rob();
             childR->compute_upper_rob();
-            Signal childR_low = Signal(childR->z.lower_signal); // a
-            childR_low.endTime = childR->end_time;
-            Signal childR_up = Signal(childR->z.upper_signal); // b
-            childR_up.endTime = childR->end_time;
+            Signal childR_low = Signal(childR->z.lower_signal, childR->end_time); // a
+            Signal childR_up = Signal(childR->z.upper_signal, childR->end_time); // b
 
             Signal z_lt, z_gt, z_or;
             compute_robustness(childL->z, childR_low, comparator::LESSTHAN, &z_lt);
