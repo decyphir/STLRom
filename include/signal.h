@@ -169,7 +169,7 @@ public:
 	// the crisp signal is initialized at the middle of the given interval(s)
 	Signal(double, interval, int);
 	//create signal from a deque of samples, the end time can be set (default to the last sample time)
-	Signal(const std::deque<Sample>&, double end_time=-1); // TODO set end_time default value to -oo?
+	Signal(const std::deque<Sample>&, double end_time=-std::numeric_limits<double>::infinity());
 
 
 	// Needed? Introduce bug with get_signal()
