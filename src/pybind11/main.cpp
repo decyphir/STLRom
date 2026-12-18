@@ -155,6 +155,7 @@ PYBIND11_MODULE(_stlrom, m) {
             oss << sig;
             return oss.str();
         })
+		.def("clear_bounds", &STLRom::Signal::clear_bounds, "Clear every data from bounds of the signal.")
 		.def("clear_all", &STLRom::Signal::clear_all, "Clear every data from the signal.")
 		.def("append_sample", (void (STLRom::Signal::*)(double, double)) &STLRom::Signal::appendSample,
 			py::arg("t"), py::arg("v"),

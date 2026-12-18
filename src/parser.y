@@ -178,7 +178,7 @@
 %type <STLRom::transducer*> stl_formula
 %type <STLRom::interval*>   interval
 %type <std::string>         op op_eq
-%type <std::string>         constant
+%type <std::string>         constant real_constant
 %type <std::string>         shift_expr
 /* %type <bool>           boolean */
 /* %type <std::map<string,double>*>  local_param_assignements local_param_assignement_list local_param_assignement */
@@ -187,7 +187,11 @@
 
 %%
 
-constant : CONSTANT | PARAM_ID
+real_constant : CONSTANT
+                | MINUS CONSTANT {
+                    $$ = "-" + $2;
+                }
+constant : real_constant | PARAM_ID
 
 constant_signal : constant
         {
@@ -629,7 +633,7 @@ assignement : NEW_ID ASSIGN stl_formula
 
 // Parameters
 
-param_assignement: PARAM_ID PARAM_EQ CONSTANT
+param_assignement: PARAM_ID PARAM_EQ real_constant
                  {
                     double val;
                     s_to_d( $3, val );
@@ -640,7 +644,7 @@ param_assignement: PARAM_ID PARAM_EQ CONSTANT
                     if (driver.verbose_parser)
                         cout << CYAN << "Parameter " << $1 << " re-assigned value " << val << RESET << endl;
                  }
-                 | NEW_ID PARAM_EQ CONSTANT
+                 | NEW_ID PARAM_EQ real_constant
                  {
                     double val;
                     s_to_d( $3, val );

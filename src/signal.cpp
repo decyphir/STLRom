@@ -24,9 +24,10 @@ namespace STLRom {
     Signal::Signal(double T, double V, int n) {
         beginTime=T;
         endTime=T;
-        push_back(Sample(T, bigM_clamping(V), 0.));
-        lower_signal.push_back(Sample(T, -BigM, 0.));
-        upper_signal.push_back(Sample(T,  BigM, 0.));
+        double v = bigM_clamping(V);
+        push_back(Sample(T, v, 0.));
+        lower_signal.push_back(Sample(T, v, 0.));
+        upper_signal.push_back(Sample(T, v, 0.));
     }
 
     Signal::Signal(double * T, double * V, int n) {
@@ -47,8 +48,8 @@ namespace STLRom {
             }
             push_back(Sample(T[n - 1], bigM_clamping(V[n - 1]), 0.));
         }
-        lower_signal.push_back(Sample(T[0], -BigM, 0.));
-        upper_signal.push_back(Sample(T[0],  BigM, 0.));
+        lower_signal = *this;
+        upper_signal = *this;
 
 #ifdef DEBUG__
         printf("<< Signal::Signal:                            OUT." );
@@ -69,8 +70,8 @@ namespace STLRom {
                 push_back(Sample(T[i], bigM_clamping(V[i]), D[i]));
             }
         }
-        lower_signal.push_back(Sample(T[0], -BigM, 0.));
-        upper_signal.push_back(Sample(T[0],  BigM, 0.));
+        lower_signal = *this;
+        upper_signal = *this;
     }
 
 	Signal::Signal(double T, double V, interval itv, int n) {
@@ -99,8 +100,6 @@ namespace STLRom {
             lower_signal.push_back(Sample(T[n - 1], bigM_clamping(itv[n - 1].begin), 0.));
             upper_signal.push_back(Sample(T[n - 1], bigM_clamping(itv[n - 1].end), 0.));
         }
-        lower_signal.push_back(Sample(T[0], -BigM, 0.));
-        upper_signal.push_back(Sample(T[0],  BigM, 0.));
     }
 
 	Signal::Signal(double T, interval itv, int n) : Signal(T, itv.mid(), itv, n) {}
@@ -126,13 +125,16 @@ namespace STLRom {
                 push_back(Sample(samples[i].time, bigM_clamping(samples[i].value), samples[i].derivative));
             }
         }
-        lower_signal.push_back(Sample(samples[0].time, -BigM, 0.));
-        upper_signal.push_back(Sample(samples[0].time,  BigM, 0.));
+        lower_signal = *this;
+        upper_signal = *this;
     }
 
     void Signal::addLastSample() {
-        if (endTime> back().time) 
+        if (endTime> back().time) {
             push_back(Sample(endTime, back().valueAt(endTime),0.));
+            lower_signal.push_back(Sample(endTime, lower_signal.back().valueAt(endTime),0.));
+            upper_signal.push_back(Sample(endTime, upper_signal.back().valueAt(endTime),0.));
+        }
     }
 
     // refines a signal to a grid of step time steps
@@ -189,7 +191,7 @@ namespace STLRom {
 
     void Signal::appendSample(double t, double v, double d, bool interp)
     {
-        appendSample(t, v, d, interval(-BigM, BigM), interval(0.), interp);
+        appendSample(t, v, d, interval(v, v), interval(0.), interp);
     }
     
 	void Signal::appendSample(double t, double v, interval itv) {
@@ -209,27 +211,21 @@ namespace STLRom {
             lower_signal.push_back(Sample(t, bigM_clamping(itv.begin), d_itv.begin));
             upper_signal.push_back(Sample(t, bigM_clamping(itv.end), d_itv.end));
             beginTime = t;
-            endTime = t;
         }
         else
         {
-            interval default_itv(-Signal::BigM, Signal::BigM);
-            if (interp) 
+            if (interp)
             {   // we discard the derivative of last sample and make it so it 
                 // interpolates linearly with the new one   
                 back().derivative = (v - back().value) / (t - back().time);
-                if (itv != default_itv) {
-                    lower_signal.back().derivative = (itv.begin - lower_signal.back().value) / (t - lower_signal.back().time);
-                    upper_signal.back().derivative = (itv.end - upper_signal.back().value) / (t - upper_signal.back().time);
-                }
+                lower_signal.back().derivative = (itv.begin - lower_signal.back().value) / (t - lower_signal.back().time);
+                upper_signal.back().derivative = (itv.end - upper_signal.back().value) / (t - upper_signal.back().time);
             }
             push_back(Sample(t, bigM_clamping(v), d));
-            if (itv != default_itv) {
-                lower_signal.push_back(Sample(t, bigM_clamping(itv.begin), d_itv.begin));
-                upper_signal.push_back(Sample(t, bigM_clamping(itv.end), d_itv.end));
-            }
-            endTime = t;
+            lower_signal.push_back(Sample(t, bigM_clamping(itv.begin), d_itv.begin));
+            upper_signal.push_back(Sample(t, bigM_clamping(itv.end), d_itv.end));
         }
+        endTime = t;
 	}
     
 	void Signal::appendLowerSample(double t, double v) {
@@ -241,7 +237,7 @@ namespace STLRom {
     }
 
     // add a sample to the lower bound signal. t should be st. beginTime <= t <= endTime.
-    // Default -BigM is removed beforehand if t==beginTime.
+    // -BigM is removed beforehand if t==beginTime.
     void Signal::appendLowerSample(double t, double v, double d, bool interp) {
         if (t < beginTime || t > endTime || (t <= lower_signal.back().time && lower_signal.size() > 1))
             return;
@@ -271,7 +267,7 @@ namespace STLRom {
     }
 
     // add a sample to the upper bound signal. t should be st. beginTime <= t <= endTime.
-    // Default BigM is removed beforehand if t==beginTime.
+    // BigM is removed beforehand if t==beginTime.
     void Signal::appendUpperSample(double t, double v, double d, bool interp) {
         if ((t < beginTime || t > endTime) || (t <= upper_signal.back().time && upper_signal.size() > 1))
             return;
@@ -372,18 +368,22 @@ namespace STLRom {
         // if t_start after endTime
         if (t_start>=endTime) {
             double v = back().valueAt(endTime);
+            double v_low = lower_signal.back().valueAt(endTime);
+            double v_up = upper_signal.back().valueAt(endTime);
             clear_all();
             push_front(Sample(t_start, v, 0.));
-            lower_signal.push_front(Sample(t_start, -BigM, 0.));
-            upper_signal.push_front(Sample(t_start, BigM, 0.));
+            lower_signal.push_front(Sample(t_start, v_low, 0.));
+            upper_signal.push_front(Sample(t_start, v_up, 0.));
         } 
         // if t_end before beginTime
         else if (t_end<beginTime) {
             double v = front().value;
+            double v_low = lower_signal.front().value;
+            double v_up = upper_signal.front().value;
             clear_all();
             push_front(Sample(t_start, v, 0.));    
-            lower_signal.push_front(Sample(t_start, -BigM, 0.));
-            upper_signal.push_front(Sample(t_start, BigM, 0.));      
+            lower_signal.push_front(Sample(t_start, v_low, 0.));
+            upper_signal.push_front(Sample(t_start, v_up, 0.));      
         }
         else {
             //trim or extend front of signal: before the data, hold the first value
@@ -396,12 +396,10 @@ namespace STLRom {
                 pop_front();        
             }
 
-            if (lower_signal.empty()) lower_signal.push_back(Sample(t_start,-BigM,0));
             while(!lower_signal.empty() && lower_signal.front().time < t_start) {
                 first_low = lower_signal.front();
                 lower_signal.pop_front();
             }
-            if (upper_signal.empty()) upper_signal.push_back(Sample(t_start,BigM,0));
             while(!upper_signal.empty() && upper_signal.front().time < t_start) {
                 first_up = upper_signal.front();
                 upper_signal.pop_front();
@@ -460,12 +458,15 @@ namespace STLRom {
         v = bigM_clamping(v);
         if (empty()) {
             push_back(Sample(t_start, v, 0));
-            lower_signal.push_back(Sample(t_start, -BigM, 0.));
-            upper_signal.push_back(Sample(t_start, BigM, 0.));
+            lower_signal.push_back(Sample(t_start, v, 0));
+            upper_signal.push_back(Sample(t_start, v, 0));
         } else {
             if(endTime < t_end) {
-                if (back().value != v || back().derivative != 0.)
+                if (back().value != v || back().derivative != 0.) {
                     push_back(Sample(endTime, v, 0));
+                    lower_signal.push_back(Sample(endTime, v, 0));
+                    upper_signal.push_back(Sample(endTime, v, 0));
+                }
             }
         }
         beginTime = t_start;
@@ -496,11 +497,21 @@ namespace STLRom {
 
         if(fabs(back().time - endTime) > ZERO_POS) {
             push_back(Sample(endTime, back().valueAt(endTime), back().derivative));
+            lower_signal.push_back(Sample(endTime, lower_signal.back().valueAt(endTime), lower_signal.back().derivative));
+            upper_signal.push_back(Sample(endTime, upper_signal.back().valueAt(endTime), upper_signal.back().derivative));
         }
 
         std::reverse(begin(), end());
+        std::reverse(lower_signal.begin(), lower_signal.end());
+        std::reverse(upper_signal.begin(), upper_signal.end());
 
         for (Signal::iterator i = begin(); i != end(); ++i) {
+            i->time = T - i->time;
+        }
+        for (Signal::iterator i = lower_signal.begin(); i != lower_signal.end(); ++i) {
+            i->time = T - i->time;
+        }
+        for (Signal::iterator i = upper_signal.begin(); i != upper_signal.end(); ++i) {
             i->time = T - i->time;
         }
 
@@ -512,6 +523,22 @@ namespace STLRom {
             }
         }
         back().derivative = -back().derivative;
+        if (lower_signal.size() > 1) {
+            for (size_t idx = 0; idx + 1 < lower_signal.size(); ++idx) {
+                Sample &next = (lower_signal)[idx + 1];
+                (lower_signal)[idx].value = next.value + next.derivative * (next.time - (lower_signal)[idx].time);
+                (lower_signal)[idx].derivative = -next.derivative;
+            }
+        }
+        lower_signal.back().derivative = -lower_signal.back().derivative;
+        if (upper_signal.size() > 1) {
+            for (size_t idx = 0; idx + 1 < upper_signal.size(); ++idx) {
+                Sample &next = (upper_signal)[idx + 1];
+                (upper_signal)[idx].value = next.value + next.derivative * (next.time - (upper_signal)[idx].time);
+                (upper_signal)[idx].derivative = -next.derivative;
+            }
+        }
+        upper_signal.back().derivative = -upper_signal.back().derivative;
 
     }
     
@@ -621,21 +648,21 @@ namespace STLRom {
         Signal result;
     	merge_signals_with_op(result, *this, that, [](double a, double b){return a + b;}, [](double, double, double dL, double dR){return dL + dR;}, false);
         fesetround(FE_DOWNWARD);
-        Signal low(lower_signal);
-        Signal t_low(that.lower_signal);
+        Signal low(lower_signal, endTime);
+        Signal t_low(that.lower_signal, that.endTime);
         Signal r_low(result.lower_signal);
         r_low.clear();
     	merge_signals_with_op(r_low, low, t_low, [](double a, double b){return a + b;}, [](double, double, double dL, double dR){return dL + dR;}, false);
         r_low.simplify();
-        result.lower_signal = r_low;
+        result.lower_signal = r_low.getSamplesDeque();
         fesetround(FE_UPWARD);
-        Signal up(upper_signal);
-        Signal t_up(that.upper_signal);
+        Signal up(upper_signal, endTime);
+        Signal t_up(that.upper_signal, that.endTime);
         Signal r_up(result.upper_signal);
         r_up.clear();
     	merge_signals_with_op(r_up, up, t_up, [](double a, double b){return a + b;}, [](double, double, double dL, double dR){return dL + dR;}, false);
         r_up.simplify();
-        result.upper_signal = r_up;
+        result.upper_signal = r_up.getSamplesDeque();
         fesetround(FE_TONEAREST);
         result.simplify();
         return result;
@@ -650,9 +677,8 @@ namespace STLRom {
         for (const Sample &s : *this) {
             result.appendSample(s.time, bigM_clamping(p*s.value), p*s.derivative);
         }
-        // remove default [-BigM,BigM]
-        result.lower_signal.clear();
-        result.upper_signal.clear();
+        // remove default bounds equal to signal value
+        result.clear_bounds();
         if (p >= 0) {
             fesetround(FE_DOWNWARD);
             for (const Sample &s : lower_signal) {

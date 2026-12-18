@@ -21,9 +21,9 @@ int main(int argc, char **argv)
     expected_sig.appendLinearSample(4., 1.);
     
     result = sig1 + sig2;
-    // cout << expected_sig << endl;
-    // cout << result << endl;
     if (expected_sig != result) {
+        cout << "Expected: " << expected_sig << endl;
+        cout << "Got: " << result << endl;
         return 1;
     }
 
@@ -50,9 +50,9 @@ int main(int argc, char **argv)
     expected_sig.appendLinearSample(12., -4.);
 
     result = sig1 + sig2;
-    // cout << expected_sig << endl;
-    // cout << result << endl;
     if (expected_sig != result) {
+        cout << "Expected: " << expected_sig << endl;
+        cout << "Got: " << result << endl;
         return 1;
     }
 
@@ -71,9 +71,9 @@ int main(int argc, char **argv)
     expected_sig.appendLinearSample(4., 5.);
 
     result = sig1 + sig2;
-    // cout << expected_sig << endl;
-    // cout << result << endl;
     if (expected_sig != result) {
+        cout << "Expected: " << expected_sig << endl;
+        cout << "Got: " << result << endl;
         return 1;
     }
 

@@ -211,11 +211,15 @@ public:
     
 	inline void clear_all() {
 		clear();
+		clear_bounds();
+	}
+	
+	inline void clear_bounds() {
 		lower_signal.clear();
 		upper_signal.clear();
 	}
 	
-	// itv = [-BigM, BigM]
+	// itv = [v, v]
 	void appendSample(double t, double v);
 	void appendSample(double t, double v, double d);
     void appendSample(double t, double v, double d, bool interp);

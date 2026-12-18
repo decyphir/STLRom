@@ -83,7 +83,7 @@ namespace STLRom {
         auto add_point = [&](double t, double v, double d) {
             if (z->size() > 0 && t == z->endTime) { // point lies at the end of signal
                 z->back().value = v;
-                z->back().derivative = d;
+                z->back().derivative = d; // TODO I do not understand
             } else {
                 z->appendSample(t, v, d);
             }
